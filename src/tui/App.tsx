@@ -6,7 +6,12 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { motion } from "../design-system/tokens"
 import { themes } from "../design-system/themes"
 import { buildPalette, resolveSlash, type AppCommand, type PaletteEntry } from "../features/commands/registry"
-import { appendHistory, loadHistory } from "../features/composer/history"
+import {
+  appendHistory,
+  loadHistory,
+  pasteLimitsFromConfig,
+  type PasteLimits,
+} from "../features/composer/history"
 import { conversationReducer, initialConversation } from "../features/conversation/store"
 import { transcriptToMarkdown } from "../features/conversation/export"
 import type { ZynkConfig } from "../infrastructure/configuration/config"
@@ -77,6 +82,7 @@ export function App(props: AppProps) {
   const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(null)
   const [palette, setPalette] = useState<PaletteEntry[]>(buildPalette([]))
   const [recent, setRecent] = useState<SessionSummary[] | null>(null)
+  const [pasteLimits, setPasteLimits] = useState<PasteLimits | undefined>(undefined)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [picker, setPicker] = useState<PickerSpec | null>(null)
   const [modelPicker, setModelPicker] = useState<ModelPickerSpec | null>(null)
@@ -146,6 +152,13 @@ export function App(props: AppProps) {
         setCapabilities(caps)
         setConnection("ready")
         const handle = await loadSession(props.resume)
+        if (runtime instanceof HermesRuntime) {
+          // Same source the Hermes TUI reads: config.get full → paste_collapse_* (0 disables).
+          runtime
+            .request<{ config?: Record<string, unknown> }>("config.get", { key: "full" })
+            .then((r) => setPasteLimits(pasteLimitsFromConfig(r.config)))
+            .catch(() => {})
+        }
         runtime
           .listSessions(6)
           .then((all) => setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id)))
@@ -498,6 +511,8 @@ export function App(props: AppProps) {
         }
         width={width}
         prefill={prefill}
+        pasteLimits={pasteLimits}
+        maxRows={Math.max(3, Math.floor(height * 0.4))}
       />
       <StatusBar
         state={state}

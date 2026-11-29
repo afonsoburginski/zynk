@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Composer grows with wrapped (visual) lines, not just newlines, up to 40% of the screen, wraps by word and scrolls internally, so long pastes stay readable.
+- Paste collapsing follows the Hermes config (`paste_collapse_threshold`, `paste_collapse_char_threshold` via `config.get full`; 0 disables), with Hermes' defaults when unset. Collapsed pastes show a preview under the input and Ctrl+E expands them in place.
 - The mark is a 3D "Z" again, now rendered in braille dots by default (2×4 per cell, ordered dithering) for a much finer image, with a travelling light band; `"mark": "glyph"` keeps a dense one-glyph-per-cell version. Fixed a bug that rendered the mark at half horizontal resolution.
 - Two-pane model picker: connected providers with model counts on the left, models with reasoning/fast/featured/current badges on the right; multi-word search across all connected providers; session or global scope (Ctrl+G); keyboard, wheel/touchpad and click.
 - Every list panel scrolls with the mouse wheel or touchpad and selects with a click (first click highlights, second selects).

@@ -2,7 +2,13 @@ import { decodePasteBytes, type TextareaRenderable } from "@opentui/core"
 import { useKeyboard, usePaste } from "@opentui/react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { filterPalette, type PaletteEntry } from "../../features/commands/registry"
-import { HistoryCursor, collapsePaste, expandPastes, type PasteStore } from "../../features/composer/history"
+import {
+  HistoryCursor,
+  collapsePaste,
+  expandPastes,
+  type PasteLimits,
+  type PasteStore,
+} from "../../features/composer/history"
 import type { Completion } from "../../runtime/contracts/runtime"
 import { glyphs } from "../../design-system/tokens"
 import { truncate } from "../../design-system/components/primitives"
@@ -21,6 +27,10 @@ export interface ComposerProps {
   placeholder: string
   width: number
   prefill?: { text: string; nonce: number }
+  /** Hermes paste-collapse limits from the user's config; undefined uses Hermes defaults. */
+  pasteLimits?: PasteLimits
+  /** Tallest the input may grow before it scrolls internally. */
+  maxRows: number
 }
 
 const MAX_VISIBLE = 8
@@ -139,7 +149,7 @@ export function Composer(props: ComposerProps) {
   usePaste((event) => {
     if (!props.focused) return
     const pasted = decodePasteBytes(event.bytes)
-    const token = collapsePaste(pasted, pastes.current)
+    const token = collapsePaste(pasted, pastes.current, props.pasteLimits)
     if (token) {
       event.preventDefault()
       ref.current?.insertText(token)
@@ -147,8 +157,20 @@ export function Composer(props: ComposerProps) {
     }
   })
 
+  const expandAll = () => {
+    const raw = ref.current?.plainText ?? text
+    const full = expandPastes(raw, pastes.current)
+    pastes.current.placeholders.clear()
+    setValue(full)
+  }
+
   useKeyboard((key) => {
     if (!props.focused) return
+    if (key.ctrl && key.name === "e" && pastes.current.placeholders.size > 0) {
+      key.preventDefault()
+      expandAll()
+      return
+    }
     const open = suggestions.length > 0
     if (open && (key.name === "down" || (key.ctrl && key.name === "n"))) {
       key.preventDefault()
@@ -187,7 +209,15 @@ export function Composer(props: ComposerProps) {
     }
   })
 
-  const lines = Math.min(8, Math.max(1, text.split("\n").length))
+  // Wrapped (visual) lines, not just newlines: a long pasted paragraph must stay fully visible.
+  // Estimated from the inner width because the textarea's own count lags one layout pass.
+  const innerWidth = Math.max(10, props.width - 8)
+  const estimated = text
+    .split("\n")
+    .reduce((rows, line) => rows + Math.max(1, Math.ceil((line.length + 1) / innerWidth)), 0)
+  const visualLines = Math.max(1, estimated, ref.current?.virtualLineCount ?? 0)
+  const lines = Math.min(props.maxRows, visualLines)
+  const pasted = [...pastes.current.placeholders.entries()].filter(([token]) => text.includes(token))
   const start = Math.max(0, Math.min(selected - MAX_VISIBLE + 1, suggestions.length - MAX_VISIBLE))
   const visible = suggestions.slice(start, start + MAX_VISIBLE)
   const labelWidth = Math.min(30, Math.max(10, ...visible.map((s) => s.label.length)) + 2)
@@ -203,12 +233,16 @@ export function Composer(props: ComposerProps) {
         paddingLeft={1}
         paddingRight={1}
       >
-        <text fg={props.busy ? theme.subtle : theme.accent}>{"→ "}</text>
+        <text width={2} flexShrink={0} fg={props.busy ? theme.subtle : theme.accent}>
+          {"→ "}
+        </text>
         <textarea
           ref={ref}
           focused={props.focused}
           flexGrow={1}
           height={lines}
+          wrapMode="word"
+          scrollMargin={1}
           placeholder={props.placeholder}
           placeholderColor={theme.subtle}
           textColor={theme.fg}
@@ -223,6 +257,28 @@ export function Composer(props: ComposerProps) {
           }}
         />
       </box>
+      {visualLines > lines ? (
+        <text
+          paddingLeft={3}
+          fg={theme.subtle}
+        >{`${visualLines} lines · scroll inside the input with ↑↓`}</text>
+      ) : null}
+      {pasted.length > 0 ? (
+        <box flexDirection="column" paddingLeft={3}>
+          {pasted.map(([token, value]) => (
+            <text key={token}>
+              <span fg={theme.accentAlt}>{"▸ "}</span>
+              <span fg={theme.muted}>{token}</span>
+              <span
+                fg={theme.subtle}
+              >{`  ${truncate(value.split("\n").find((l) => l.trim()) ?? "", Math.max(10, props.width - token.length - 30))}`}</span>
+            </text>
+          ))}
+          <text fg={theme.subtle}>
+            {"ctrl+e expands pasted text into the input · sent in full either way"}
+          </text>
+        </box>
+      ) : null}
       {visible.length > 0 ? (
         <box flexDirection="column" paddingLeft={3} paddingTop={0}>
           {visible.map((s, i) => {

@@ -9,7 +9,12 @@ import {
   matchScore,
   resolveSlash,
 } from "../../src/features/commands/registry"
-import { HistoryCursor, collapsePaste, expandPastes } from "../../src/features/composer/history"
+import {
+  HistoryCursor,
+  collapsePaste,
+  expandPastes,
+  pasteLimitsFromConfig,
+} from "../../src/features/composer/history"
 import { loadConfig } from "../../src/infrastructure/configuration/config"
 import { redactSecrets, sanitizeTerminalText } from "../../src/infrastructure/security/sanitize"
 import { normalizeHermesEvent } from "../../src/runtime/adapters/hermes/normalize"
@@ -73,6 +78,16 @@ describe("composer history and paste", () => {
     expect(h.next()).toBe("two")
     expect(h.next()).toBe("draft")
   })
+  test("paste limits follow the Hermes config; 0 disables collapsing", () => {
+    const store = { placeholders: new Map<string, string>() }
+    const big = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n")
+    const off = pasteLimitsFromConfig({ paste_collapse_threshold: 0, paste_collapse_char_threshold: 0 })
+    expect(off).toEqual({ lines: 0, chars: 0 })
+    expect(collapsePaste(big, store, off)).toBeNull()
+    expect(pasteLimitsFromConfig(undefined)).toEqual({ lines: 5, chars: 2000 })
+    expect(pasteLimitsFromConfig({ paste_collapse_threshold: "12" }).lines).toBe(12)
+  })
+
   test("large pastes collapse to a token and expand on submit", () => {
     const store = { placeholders: new Map<string, string>() }
     const big = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n")

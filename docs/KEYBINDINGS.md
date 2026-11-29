@@ -6,6 +6,7 @@
 | Shift+Enter, Alt+Enter, Ctrl+J | New line |
 | ↑ / ↓ at start / end of input | Prompt history |
 | Tab | Accept suggestion |
+| Ctrl+E | Expand collapsed pastes into the input |
 | Esc | Interrupt running turn · close suggestions or overlay · exit tool selection |
 | Ctrl+K | Command palette |
 | Ctrl+R | Session picker |

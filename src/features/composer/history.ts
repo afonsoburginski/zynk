@@ -66,17 +66,31 @@ export class HistoryCursor {
   }
 }
 
-const PASTE_LINE_LIMIT = 12
-const PASTE_CHAR_LIMIT = 1500
-
 export interface PasteStore {
   placeholders: Map<string, string>
 }
 
+/**
+ * Same knobs and defaults as Hermes (`paste_collapse_threshold`, `paste_collapse_char_threshold`
+ * in config.yaml). 0 disables that limit; both 0 disables collapsing entirely.
+ */
+export interface PasteLimits {
+  lines: number
+  chars: number
+}
+
+export const HERMES_PASTE_DEFAULTS: PasteLimits = { lines: 5, chars: 2000 }
+
 /** Collapses large pastes to a token in the composer; `expandPastes` restores the full text on submit. */
-export function collapsePaste(text: string, store: PasteStore): string | null {
+export function collapsePaste(
+  text: string,
+  store: PasteStore,
+  limits: PasteLimits = HERMES_PASTE_DEFAULTS,
+): string | null {
   const lines = text.split("\n").length
-  if (lines <= PASTE_LINE_LIMIT && text.length <= PASTE_CHAR_LIMIT) return null
+  const overLines = limits.lines > 0 && lines > limits.lines
+  const overChars = limits.chars > 0 && text.length > limits.chars
+  if (!overLines && !overChars) return null
   const token = `[Pasted #${store.placeholders.size + 1} · ${lines} lines]`
   store.placeholders.set(token, text)
   return token
@@ -86,4 +100,18 @@ export function expandPastes(text: string, store: PasteStore): string {
   let out = text
   for (const [token, value] of store.placeholders) out = out.split(token).join(value)
   return out
+}
+
+function nonNegativeInt(raw: unknown, fallback: number): number {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? parseInt(raw, 10) : NaN
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback
+}
+
+/** Mirrors ui-tui `_pasteCollapseLinesFromConfig` / `_pasteCollapseCharsFromConfig`. */
+export function pasteLimitsFromConfig(config: Record<string, unknown> | undefined): PasteLimits {
+  if (!config) return HERMES_PASTE_DEFAULTS
+  return {
+    lines: nonNegativeInt(config.paste_collapse_threshold, HERMES_PASTE_DEFAULTS.lines),
+    chars: nonNegativeInt(config.paste_collapse_char_threshold, HERMES_PASTE_DEFAULTS.chars),
+  }
 }
