@@ -39,7 +39,7 @@ import {
 } from "../features/commands/hermes-client"
 import { ModelPicker } from "./overlays/ModelPicker"
 import { WorkflowView } from "./overlays/WorkflowView"
-import type { SubagentNode } from "../features/workflow/timeline"
+import { toEpochSeconds, type SubagentNode } from "../features/workflow/timeline"
 
 type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | "workflow" | null
 
@@ -359,8 +359,57 @@ export function App(props: AppProps) {
         model: a.model ?? undefined,
         toolCount: a.tool_count ?? undefined,
         lastTool: a.last_tool ?? undefined,
-        startedAt: a.started_at ?? undefined,
+        startedAt: toEpochSeconds(a.started_at),
       }))
+    }
+  }, [runtime])
+
+  const runLoaders = useMemo(() => {
+    if (!(runtime instanceof HermesRuntime)) return {}
+    const toNode = (a: Record<string, unknown>): SubagentNode => ({
+      id: String(a.id ?? a.subagent_id ?? Math.random()),
+      parentId: typeof a.parentId === "string" ? a.parentId : undefined,
+      depth: typeof a.depth === "number" ? a.depth : 0,
+      goal: String(a.goal ?? a.id ?? "subagent"),
+      status: String(a.status ?? "unknown"),
+      model: typeof a.model === "string" ? a.model : undefined,
+      toolCount: typeof a.toolCount === "number" ? a.toolCount : undefined,
+      startedAt: toEpochSeconds(a.startedAt),
+      durationS: typeof a.durationSeconds === "number" ? a.durationSeconds : undefined,
+      outputTokens: typeof a.outputTokens === "number" ? a.outputTokens : undefined,
+      apiCalls: typeof a.apiCalls === "number" ? a.apiCalls : undefined,
+    })
+    return {
+      loadRuns: async () => {
+        const r = await runtime.request<{ entries: { path: string; label?: string; started_at?: number }[] }>(
+          "spawn_tree.list",
+          { cross_session: true, limit: 30 },
+        )
+        return r.entries.map((e) => ({
+          path: e.path,
+          label: e.label ?? e.path,
+          startedAt: toEpochSeconds(e.started_at),
+        }))
+      },
+      loadRun: async (path: string) => {
+        const r = await runtime.request<{
+          subagents?: Record<string, unknown>[]
+          finished_at?: number | null
+        }>("spawn_tree.load", { path })
+        const treeEnd = toEpochSeconds(r.finished_at)
+        // A saved tree is a snapshot: "running" means it was running when saved, not now. Show it as
+        // incomplete and end its bar at the tree's own recorded end, never at the current time.
+        return (r.subagents ?? []).map(toNode).map((n) =>
+          n.status === "running" || n.status === "queued"
+            ? {
+                ...n,
+                status: "incomplete",
+                durationS:
+                  n.durationS ?? (treeEnd && n.startedAt ? Math.max(0, treeEnd - n.startedAt) : undefined),
+              }
+            : n,
+        )
+      },
     }
   }, [runtime])
 
@@ -525,7 +574,11 @@ export function App(props: AppProps) {
         </box>
       ) : null}
       <PlanPanel todos={state.todos} width={width} />
-      <ActivityLine state={state} pendingApproval={activeRequest?.kind === "approval"} />
+      <ActivityLine
+        state={state}
+        pendingApproval={activeRequest?.kind === "approval"}
+        onStop={() => void interrupt()}
+      />
       {activeRequest ? (
         <PermissionDialog
           key={activeRequest.requestId}
@@ -615,6 +668,8 @@ export function App(props: AppProps) {
           width={width}
           height={height}
           loadSubagents={loadSubagents}
+          loadRuns={runLoaders.loadRuns}
+          loadRun={runLoaders.loadRun}
           onClose={() => setOverlay(null)}
         />
       ) : null}

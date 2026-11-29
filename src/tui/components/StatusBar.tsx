@@ -1,6 +1,7 @@
 import { homedir } from "node:os"
 import { useEffect, useState } from "react"
-import { Spinner, formatTokens, truncate } from "../../design-system/components/primitives"
+import { Shimmer, Spinner, formatTokens, truncate } from "../../design-system/components/primitives"
+import { describeTool } from "../../features/conversation/tool-labels"
 import { glyphs } from "../../design-system/tokens"
 import type { ConversationState } from "../../features/conversation/store"
 import { turnActivity } from "../../features/conversation/store"
@@ -20,43 +21,82 @@ function useElapsed(since: number | undefined): number {
 }
 
 /** Shown only while a turn runs: what the agent is doing right now, elapsed time, how to stop it. */
+function formatTimer(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const m = Math.floor(seconds / 60)
+  return `${m}m ${String(seconds % 60).padStart(2, "0")}s`
+}
+
+/**
+ * The running-turn line: spinner, what is happening right now and for how long, and on the right
+ * the turn's total time, output tokens and a clickable stop. Waiting on the user swaps the spinner
+ * for a diamond and freezes the sheen.
+ */
 export function ActivityLine({
   state,
   pendingApproval,
+  onStop,
 }: {
   state: ConversationState
   pendingApproval: boolean
+  onStop?: () => void
 }) {
   const { theme } = useTheme()
   const elapsed = useElapsed(state.phase === "idle" ? undefined : state.turnStartedAt)
+  const turnItems = state.items.slice(state.turnStartIndex)
+  const running = turnItems.findLast((i) => i.kind === "tool" && i.state === "running")
+  const last = turnItems[turnItems.length - 1]
+  const responding = last?.kind === "assistant" && last.streaming
+  const phaseStart = running && running.kind === "tool" ? running.startedAt : undefined
+  const phaseElapsed = useElapsed(state.phase === "idle" ? undefined : phaseStart)
   if (state.phase === "idle") return null
-  const activity = turnActivity(state)
-  const running = state.items
-    .slice(state.turnStartIndex)
-    .findLast((i) => i.kind === "tool" && i.state === "running")
   const label = pendingApproval
     ? "Waiting for your approval"
     : running && running.kind === "tool"
-      ? `Running ${running.label || running.name}`
-      : state.thinking
-        ? state.thinking.replace(/^\(.*?\)\s*/, "")
-        : state.phase === "submitting"
-          ? "Sending"
-          : "Working"
+      ? `${describeTool(running.name).running} ${running.label || running.preview || ""}`.trim()
+      : responding
+        ? "Responding"
+        : state.thinking
+          ? cleanStatus(state.thinking)
+          : state.phase === "submitting"
+            ? "Sending"
+            : "Thinking"
+  const tokens = state.usage?.outputTokens
+  const right = `${formatTimer(elapsed)}${tokens ? `  ↓ ${formatTokens(tokens)}` : ""}`
   return (
-    <box flexDirection="row" paddingLeft={2} height={1} flexShrink={0}>
-      <text>
-        {pendingApproval ? <span fg={theme.warning}>{glyphs.approval}</span> : <Spinner />}
-        <span fg={theme.fg}> {truncate(label, 60)}</span>
-        <span fg={theme.subtle}>
-          {"  "}
-          {elapsed}s
-          {activity.toolsRun ? ` ${glyphs.bullet} ${activity.toolsDone}/${activity.toolsRun} tools` : ""}
-        </span>
-        <span fg={theme.subtle}>{"  "}esc to interrupt</span>
+    <box flexDirection="row" paddingLeft={2} paddingRight={2} height={1} flexShrink={0}>
+      <text flexGrow={1}>
+        {pendingApproval ? (
+          <span fg={theme.warning}>{glyphs.approval}</span>
+        ) : (
+          <Spinner color={theme.accent} />
+        )}
+        <span> </span>
+        <Shimmer
+          text={`${truncate(label, 64)}…`}
+          active={!pendingApproval}
+          base={theme.muted}
+          peak={theme.fg}
+        />
+        {phaseStart && phaseElapsed > 0 ? (
+          <span fg={theme.subtle}>{` ${formatTimer(phaseElapsed)}`}</span>
+        ) : null}
+      </text>
+      <text fg={theme.subtle}>{right}</text>
+      <text fg={theme.muted} onMouseDown={() => onStop?.()}>
+        {"  [esc stop]"}
       </text>
     </box>
   )
+}
+
+/** Hermes thinking statuses carry a kaomoji and an ellipsis ("(◔_◔) reflecting..."); keep the word. */
+function cleanStatus(raw: string): string {
+  const word = raw
+    .replace(/^\(.*?\)\s*/, "")
+    .replace(/[.…]+$/, "")
+    .trim()
+  return word ? word.charAt(0).toUpperCase() + word.slice(1) : "Thinking"
 }
 
 export function StatusBar({

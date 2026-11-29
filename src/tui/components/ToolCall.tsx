@@ -1,4 +1,4 @@
-import { Spinner, formatDuration, truncate } from "../../design-system/components/primitives"
+import { Shimmer, Spinner, formatDuration, truncate } from "../../design-system/components/primitives"
 import { glyphs } from "../../design-system/tokens"
 import type { ToolItem } from "../../features/conversation/store"
 import { describeTool, summarizeTools } from "../../features/conversation/tool-labels"
@@ -86,7 +86,7 @@ function ToolRow({
   const room = Math.max(8, width - verbWidth - duration.length - 16)
   const marker =
     tool.state === "running" ? (
-      <Spinner />
+      <Spinner color={theme.accent} />
     ) : tool.state === "unfinished" ? (
       <span fg={theme.warning}>{glyphs.cancelled}</span>
     ) : (
@@ -98,7 +98,7 @@ function ToolRow({
         <text fg={theme.border}>{last ? "└ " : "├ "}</text>
         <text>{marker} </text>
         <text width={verbWidth + 1} fg={tool.state === "running" ? theme.fg : theme.muted}>
-          {verb}
+          {tool.state === "running" ? <Shimmer text={verb} base={theme.muted} peak={theme.fg} /> : verb}
         </text>
         <text flexGrow={1} fg={theme.fg}>
           {truncate(target, room)}
@@ -154,7 +154,11 @@ export function ToolGroup({
     <box flexDirection="column" marginTop={1}>
       <box flexDirection="row" paddingLeft={2}>
         <text flexGrow={1}>
-          {running ? <Spinner /> : <span fg={unfinished ? theme.warning : theme.success}>{glyphs.done}</span>}
+          {running ? (
+            <Spinner color={theme.accent} />
+          ) : (
+            <span fg={unfinished ? theme.warning : theme.success}>{glyphs.done}</span>
+          )}
           <span fg={theme.fg}>{` ${tools.length} ${tools.length === 1 ? "action" : "actions"}`}</span>
           <span fg={theme.subtle}>{`  ${summarizeTools(tools.map((t) => t.name))}`}</span>
         </text>

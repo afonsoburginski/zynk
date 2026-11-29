@@ -56,6 +56,18 @@ describe("command registry", () => {
     expect(resolveSlash("/hermes:new now")).toEqual({ scope: "runtime", line: "/new now" })
     expect(resolveSlash("/model sonnet")).toEqual({ scope: "runtime", line: "/model sonnet" })
   })
+  test("bare / lists Zynk, then Hermes commands, then skills", () => {
+    const mixed = buildPalette([
+      { name: "ab-testing", description: "skill", category: "Skills", source: "skill" },
+      { name: "model", description: "Switch model", category: "Session", source: "runtime" },
+    ])
+    const order = filterPalette(mixed, "").map((e) =>
+      e.scope === "app" ? "app" : e.skill ? "skill" : "runtime",
+    )
+    expect(order.indexOf("skill")).toBeGreaterThan(order.lastIndexOf("runtime"))
+    expect(order.lastIndexOf("app")).toBeLessThan(order.indexOf("runtime"))
+  })
+
   test("multi-word search matches every token across fields", () => {
     expect(matchScore("opus 5", "claude-opus-5-5", "Anthropic")).not.toBeNull()
     expect(matchScore("anthropic opus", "claude-opus-5-5", "Anthropic")).not.toBeNull()

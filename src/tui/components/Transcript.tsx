@@ -71,6 +71,33 @@ function CommandOutput({ command, output }: { command: string; output: string })
   )
 }
 
+/** /btw and /bg answers: kept visually apart from the main thread, which they do not change. */
+function SideAnswer({ item }: { item: Extract<TranscriptItem, { kind: "side" }> }) {
+  const { theme, syntax } = useTheme()
+  return (
+    <box
+      flexDirection="column"
+      marginTop={1}
+      marginLeft={2}
+      border={["left"]}
+      borderColor={theme.accentAlt}
+      paddingLeft={1}
+    >
+      <text>
+        <span fg={theme.accentAlt}>{item.sideKind === "btw" ? "btw" : "background"}</span>
+        {item.question ? <span fg={theme.muted}>{`  ${item.question}`}</span> : null}
+      </text>
+      <markdown
+        content={item.text || "(no answer)"}
+        syntaxStyle={syntax}
+        streaming={false}
+        fg={theme.fg}
+        conceal
+      />
+    </box>
+  )
+}
+
 function TurnFooter({ item }: { item: Extract<TranscriptItem, { kind: "turn" }> }) {
   const { theme } = useTheme()
   const parts: string[] = []
@@ -133,6 +160,8 @@ function renderBlock(block: Block, props: { expanded: Set<string>; selectedTool?
       return <CommandOutput key={item.id} command={item.command} output={item.output} />
     case "turn":
       return <TurnFooter key={item.id} item={item} />
+    case "side":
+      return <SideAnswer key={item.id} item={item} />
     case "tool":
       return null
   }

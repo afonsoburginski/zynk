@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Agent graph in the workflow view: subagent tree with a Gantt track whose bars use reported durations or measured elapsed time for running agents, never a guess; `[`/`]` browses saved runs (`spawn_tree.list`/`load`), where agents saved mid-run show as incomplete and end at the tree's recorded end.
+- Running indicators follow the pattern of polished agent CLIs: braille spinner, a sheen on the activity label that sweeps and rests (4 s cycle), the current phase's timer, the turn timer with output tokens, and a clickable stop.
+- `/btw` and `/bg` answers appear as side cards (`btw.complete`, `background.complete`) without touching the main thread. Side questions can run on any Hermes auxiliary model via `auxiliary.side_question` in the Hermes config.
+- Bare `/` lists Zynk commands first, then Hermes commands, then skills; typed queries penalise skills so commands win ties.
 - Workflow view (Ctrl+W or `/workflow`): the agent's plan from `todo.updated` with progress, a timeline of turns with their actions, durations and tokens, and the live subagent tree from `subagent.list` (polled every 2 s). Built only from runtime data; turns never show as running when the session is idle.
 - Composer grows with wrapped (visual) lines, not just newlines, up to 40% of the screen, wraps by word and scrolls internally, so long pastes stay readable.
 - Paste collapsing follows the Hermes config (`paste_collapse_threshold`, `paste_collapse_char_threshold` via `config.get full`; 0 disables), with Hermes' defaults when unset. Collapsed pastes show a preview under the input and Ctrl+E expands them in place.

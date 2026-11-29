@@ -4,7 +4,12 @@ import {
   initialConversation,
   type ConversationState,
 } from "../../src/features/conversation/store"
-import { buildTimeline, summarizePlan } from "../../src/features/workflow/timeline"
+import {
+  buildTimeline,
+  layoutGantt,
+  summarizePlan,
+  toEpochSeconds,
+} from "../../src/features/workflow/timeline"
 import type { RuntimeEvent, RuntimeEventBody } from "../../src/runtime/contracts/events"
 
 let seq = 0
@@ -62,5 +67,34 @@ describe("summarizePlan", () => {
         { id: "3", content: "c", status: "pending" },
       ]),
     ).toEqual({ done: 1, total: 3, active: "b" })
+  })
+})
+
+describe("layoutGantt", () => {
+  const node = (id: string, startedAt: number, status: string, durationS?: number) => ({
+    id,
+    depth: 0,
+    goal: id,
+    status,
+    startedAt,
+    durationS,
+  })
+
+  test("bars use reported durations; running agents extend to now; unknown ends get no bar", () => {
+    const { bars, spanS } = layoutGantt(
+      [node("a", 100, "completed", 10), node("b", 105, "running"), node("c", 102, "completed")],
+      120,
+      21,
+    )
+    expect(spanS).toBe(20)
+    expect(bars.find((b) => b.id === "a")).toMatchObject({ offset: 0, length: 10, running: false })
+    expect(bars.find((b) => b.id === "b")).toMatchObject({ offset: 5, length: 15, running: true })
+    expect(bars.find((b) => b.id === "c")).toMatchObject({ offset: 2, length: 0 })
+  })
+
+  test("normalises milliseconds to seconds", () => {
+    expect(toEpochSeconds(1795732363687)).toBeCloseTo(1795732363.687)
+    expect(toEpochSeconds(1795732363)).toBe(1795732363)
+    expect(toEpochSeconds(null)).toBeUndefined()
   })
 })

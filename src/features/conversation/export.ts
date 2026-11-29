@@ -21,6 +21,9 @@ export function transcriptToMarkdown(state: ConversationState): string {
       case "notice":
         out.push(`> ${item.level}: ${item.text}`, "")
         break
+      case "side":
+        out.push(`> ${item.sideKind}${item.question ? `: ${item.question}` : ""}`, "", item.text, "")
+        break
       case "command":
         out.push(`\`${item.command}\``, "", "```", item.output, "```", "")
         break

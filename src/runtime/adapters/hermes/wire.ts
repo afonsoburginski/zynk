@@ -47,6 +47,8 @@ export const CLIENT_COMMAND_METHODS = [
   "toolsets.list",
   "tools.configure",
   "subagent.list",
+  "spawn_tree.list",
+  "spawn_tree.load",
 ] as const
 
 export type ClientCommandMethod = (typeof CLIENT_COMMAND_METHODS)[number]
@@ -70,6 +72,8 @@ export const USED_EVENTS = [
   "error",
   "approval.cancelled",
   "sessions.changed",
+  "btw.complete",
+  "background.complete",
 ] as const
 
 export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as const

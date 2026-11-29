@@ -50,7 +50,61 @@ export interface SubagentNode {
   model?: string
   toolCount?: number
   lastTool?: string
+  /** Epoch seconds. */
   startedAt?: number
+  /** Only when the runtime reported it (completed subagents in saved spawn trees). */
+  durationS?: number
+  outputTokens?: number
+  apiCalls?: number
+}
+
+/** Accepts epoch seconds or milliseconds (spawn trees store ms, live snapshots seconds). */
+export function toEpochSeconds(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined
+  return value > 1e12 ? value / 1000 : value
+}
+
+export interface GanttBar {
+  id: string
+  /** Cell offset of the start within the track. */
+  offset: number
+  /** Cells covered; 0 means the end is unknown and only the start is marked. */
+  length: number
+  running: boolean
+}
+
+export interface GanttLayout {
+  bars: GanttBar[]
+  spanS: number
+}
+
+const isRunning = (status: string) => status === "running" || status === "queued"
+
+/**
+ * Lays subagents on a shared time axis. A bar spans a reported duration, or for a running agent
+ * the time elapsed until `now`; anything else gets a start marker only, never a guessed length.
+ */
+export function layoutGantt(nodes: SubagentNode[], now: number, width: number): GanttLayout {
+  const starts = nodes.map((n) => n.startedAt).filter((v): v is number => v !== undefined)
+  if (!starts.length || width <= 0) return { bars: [], spanS: 0 }
+  const t0 = Math.min(...starts)
+  const ends = nodes.map((n) => {
+    if (n.startedAt === undefined) return undefined
+    if (n.durationS !== undefined) return n.startedAt + n.durationS
+    if (isRunning(n.status)) return now
+    return undefined
+  })
+  const t1 = Math.max(t0 + 1, ...ends.filter((v): v is number => v !== undefined), ...starts)
+  const spanS = t1 - t0
+  const scale = (width - 1) / spanS
+  const bars = nodes.flatMap((n, i): GanttBar[] => {
+    if (n.startedAt === undefined) return []
+    const offset = Math.round((n.startedAt - t0) * scale)
+    const end = ends[i]
+    const length = end === undefined ? 0 : Math.max(1, Math.round((end - n.startedAt) * scale))
+    return [{ id: n.id, offset, length: Math.min(length, width - offset), running: isRunning(n.status) }]
+  })
+  return { bars, spanS }
 }
 
 export function summarizePlan(todos: ConversationState["todos"]): {

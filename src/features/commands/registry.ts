@@ -143,16 +143,31 @@ export function matchScore(query: string, ...fields: (string | undefined)[]): nu
   return total
 }
 
+/** Zynk commands first, then Hermes commands, then skills: skills are many and would bury the CLI. */
+function rank(entry: PaletteEntry): number {
+  if (entry.scope === "app") return 0
+  return entry.skill ? 2 : 1
+}
+
+/** Typed queries still rank by relevance, but a skill must clearly out-match a command to beat it. */
+const SKILL_PENALTY = 300
+
 export function filterPalette(entries: PaletteEntry[], query: string, limit = 50): PaletteEntry[] {
+  if (!query) {
+    return [...entries].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).slice(0, limit)
+  }
   return entries
     .map((entry) => {
       const nameScore = fuzzyScore(query, entry.name)
       const descScore = fuzzyScore(query, entry.description)
-      const score = nameScore ?? (descScore !== null ? descScore - 200 : null)
-      return { entry, score }
+      const base = nameScore ?? (descScore !== null ? descScore - 200 : null)
+      return { entry, score: base === null ? null : base - (rank(entry) === 2 ? SKILL_PENALTY : 0) }
     })
     .filter((x): x is { entry: PaletteEntry; score: number } => x.score !== null)
-    .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+    .sort(
+      (a, b) =>
+        b.score - a.score || rank(a.entry) - rank(b.entry) || a.entry.name.localeCompare(b.entry.name),
+    )
     .slice(0, limit)
     .map((x) => x.entry)
 }

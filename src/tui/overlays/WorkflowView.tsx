@@ -1,6 +1,13 @@
 import { useKeyboard } from "@opentui/react"
 import { useEffect, useState } from "react"
-import { Spinner, formatDuration, formatTokens, truncate } from "../../design-system/components/primitives"
+import {
+  PulseDot,
+  Shimmer,
+  Spinner,
+  formatDuration,
+  formatTokens,
+  truncate,
+} from "../../design-system/components/primitives"
 import { glyphs } from "../../design-system/tokens"
 import type { ConversationState } from "../../features/conversation/store"
 import { describeTool, summarizeTools } from "../../features/conversation/tool-labels"
@@ -11,6 +18,7 @@ import {
   type SubagentNode,
 } from "../../features/workflow/timeline"
 import { useTheme } from "../theme-context"
+import { AgentGraph } from "../components/AgentGraph"
 
 const POLL_MS = 2000
 
@@ -21,6 +29,15 @@ export interface WorkflowViewProps {
   onClose: () => void
   /** Live subagent roster; undefined when the runtime cannot report one. */
   loadSubagents?: () => Promise<SubagentNode[]>
+  /** Saved spawn trees (Hermes spawn_tree.list), newest first. */
+  loadRuns?: () => Promise<RunEntry[]>
+  loadRun?: (path: string) => Promise<SubagentNode[]>
+}
+
+export interface RunEntry {
+  path: string
+  label: string
+  startedAt?: number
 }
 
 function StepGlyph({ state }: { state: StepState }) {
@@ -55,10 +72,43 @@ function Section({ title, meta, children }: { title: string; meta?: string; chil
  * The run as a workflow: the agent's plan, a timeline of turns and their actions, and the live
  * subagent tree. Every row comes from runtime events or gateway snapshots.
  */
-export function WorkflowView({ state, width, height, onClose, loadSubagents }: WorkflowViewProps) {
+export function WorkflowView({
+  state,
+  width,
+  height,
+  onClose,
+  loadSubagents,
+  loadRuns,
+  loadRun,
+}: WorkflowViewProps) {
   const { theme } = useTheme()
   const [agents, setAgents] = useState<SubagentNode[] | null>(null)
   const [agentsError, setAgentsError] = useState<string | null>(null)
+  const [runs, setRuns] = useState<RunEntry[] | null>(null)
+  const [source, setSource] = useState(-1)
+  const [runNodes, setRunNodes] = useState<SubagentNode[] | null>(null)
+  const [now, setNow] = useState(Date.now() / 1000)
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  useEffect(() => {
+    loadRuns?.()
+      .then(setRuns)
+      .catch(() => setRuns([]))
+  }, [loadRuns])
+
+  useEffect(() => {
+    if (source < 0 || !runs?.[source] || !loadRun) return
+    setRunNodes(null)
+    loadRun(runs[source]!.path)
+      .then(setRunNodes)
+      .catch((e) => setAgentsError(String(e)))
+  }, [source, runs, loadRun])
+
+  const shown = source === -1 ? agents : runNodes
 
   useEffect(() => {
     if (!loadSubagents) return
@@ -76,6 +126,14 @@ export function WorkflowView({ state, width, height, onClose, loadSubagents }: W
   }, [loadSubagents])
 
   useKeyboard((key) => {
+    if (key.sequence === "]" && runs?.length) {
+      setSource((s) => Math.min(runs.length - 1, s + 1))
+      return
+    }
+    if (key.sequence === "[") {
+      setSource((s) => Math.max(-1, s - 1))
+      return
+    }
     if (key.name === "escape" || (key.ctrl && key.name === "w") || key.name === "q") {
       key.preventDefault()
       onClose()
@@ -224,52 +282,32 @@ export function WorkflowView({ state, width, height, onClose, loadSubagents }: W
           <Section
             title="Agents"
             meta={
-              agents
-                ? `${agents.filter((a) => a.status === "running" || a.status === "queued").length} active · refreshes every 2s`
-                : undefined
+              source === -1
+                ? agents
+                  ? `live · ${agents.filter((a) => a.status === "running" || a.status === "queued").length} active · [ ] past runs`
+                  : "live"
+                : `run ${source + 1}/${runs?.length ?? 0}${runs?.[source]?.label ? ` · ${truncate(runs[source]!.label, 40)}` : ""} · [ ] switch`
             }
           >
             {!loadSubagents ? (
               <text fg={theme.subtle}>This runtime does not report subagents.</text>
             ) : agentsError ? (
               <text fg={theme.error}>{`Could not load subagents: ${agentsError}`}</text>
-            ) : agents === null ? (
+            ) : shown === null ? (
               <text fg={theme.subtle}>Loading…</text>
-            ) : agents.length === 0 ? (
-              <text fg={theme.subtle}>No subagents. Hermes spawns them with delegate_task.</text>
+            ) : shown.length === 0 ? (
+              <text fg={theme.subtle}>
+                {source === -1
+                  ? "No subagents running in this session. Press ] to browse past runs."
+                  : "This run recorded no subagents."}
+              </text>
             ) : (
-              agents.map((a, i) => {
-                const last = i === agents.length - 1
-                const running = a.status === "running" || a.status === "queued"
-                const statusColor =
-                  a.status === "completed" ? theme.success : running ? theme.accent : theme.error
-                return (
-                  <box key={a.id} flexDirection="column">
-                    <box flexDirection="row">
-                      <text fg={theme.border}>{"   ".repeat(a.depth) + (last ? "└─ " : "├─ ")}</text>
-                      <text flexGrow={1} fg={theme.fg}>
-                        {truncate(a.goal, inner - 40 - a.depth * 3)}
-                      </text>
-                      <text fg={statusColor}>{a.status}</text>
-                    </box>
-                    <text fg={theme.subtle}>
-                      {"   ".repeat(a.depth + 1) +
-                        [
-                          a.model,
-                          a.toolCount ? `${a.toolCount} tools` : "",
-                          a.lastTool ? `last ${a.lastTool}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join("  ·  ")}
-                    </text>
-                  </box>
-                )
-              })
+              <AgentGraph nodes={shown} width={inner} now={now} />
             )}
           </Section>
         </scrollbox>
 
-        <text fg={theme.subtle}>esc close · scroll with wheel or pgup/pgdn</text>
+        <text fg={theme.subtle}>esc close · [ ] live / past agent runs · scroll with wheel or pgup/pgdn</text>
       </box>
     </box>
   )

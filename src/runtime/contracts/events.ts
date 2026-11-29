@@ -68,6 +68,7 @@ export type RuntimeEventBody =
   | { type: "error"; message: string }
   | { type: "approval.cancelled" }
   | { type: "sessions.changed" }
+  | { type: "side.complete"; kind: "btw" | "background"; taskId: string; text: string; question?: string }
 
 export type RuntimeEvent = RuntimeEventBody & EventMeta
 

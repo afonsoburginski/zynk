@@ -131,6 +131,15 @@ export function normalizeHermesEvent(type: string, payload: unknown): RuntimeEve
       return { type: "approval.cancelled" }
     case "sessions.changed":
       return { type: "sessions.changed" }
+    case "btw.complete":
+    case "background.complete":
+      return {
+        type: "side.complete",
+        kind: type === "btw.complete" ? "btw" : "background",
+        taskId: str(p.task_id),
+        text: clean(p.text),
+        question: p.question ? clean(p.question) : undefined,
+      }
     default:
       return null
   }

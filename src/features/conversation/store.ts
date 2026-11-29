@@ -24,6 +24,7 @@ export type TranscriptItem =
   | ToolItem
   | { kind: "notice"; id: string; level: "info" | "warn" | "error" | "success"; text: string }
   | { kind: "command"; id: string; command: string; output: string }
+  | { kind: "side"; id: string; sideKind: "btw" | "background"; question?: string; text: string }
   | {
       kind: "turn"
       id: string
@@ -250,6 +251,20 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
       return {
         ...state,
         items: [...state.items, { kind: "notice", id: nextId("n"), level: "error", text: event.message }],
+      }
+    case "side.complete":
+      return {
+        ...state,
+        items: [
+          ...state.items,
+          {
+            kind: "side",
+            id: nextId("side"),
+            sideKind: event.kind,
+            question: event.question,
+            text: event.text,
+          },
+        ],
       }
     case "status":
     case "approval.cancelled":
