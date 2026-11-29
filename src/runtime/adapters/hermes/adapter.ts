@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun"
+import { fileURLToPath } from "node:url"
 import type { RuntimeEvent, UserRequest, UserResponse } from "../../contracts/events"
 import type {
   AgentRuntime,
@@ -58,6 +59,18 @@ function toHistory(messages: z.infer<typeof SessionCreateResultWire>["messages"]
   })
 }
 
+export type LaunchMode = "hermes-env" | "direct"
+
+/** Shim that asks Hermes to build the same child environment `hermes --tui` uses. */
+const BOOTSTRAP_PATH = fileURLToPath(new URL("./bootstrap.py", import.meta.url))
+const BOOTSTRAP_FALLBACK_EXIT = 86
+
+class StartupExit extends Error {
+  constructor(readonly code: number) {
+    super(`Hermes gateway exited during startup (code ${code})`)
+  }
+}
+
 export class HermesRuntime implements AgentRuntime {
   readonly name = "hermes"
   private peer: JsonRpcPeer | undefined
@@ -92,42 +105,23 @@ export class HermesRuntime implements AgentRuntime {
     this.requestHandler = handler
   }
 
+  /** How the gateway was started: through Hermes's own launch environment, or a direct fallback. */
+  launchMode: LaunchMode = "hermes-env"
+
   async start(): Promise<RuntimeCapabilities> {
-    const { channel, kill, exited } = (this.options.channelFactory ?? (() => this.spawnGateway()))()
-    this.kill = kill
-    const peer = new JsonRpcPeer(channel, {
-      defaultTimeoutMs: 60_000,
-      onProtocolError: (line, reason) => this.options.log?.(`[protocol] ${reason}: ${line.slice(0, 200)}`),
-    })
-    this.peer = peer
-
-    let markReady: (payload: unknown) => void = () => {}
-    const ready = new Promise<unknown>((resolve) => (markReady = resolve))
-    peer.onNotification((method, params) => {
-      if (method !== "event") return
-      const parsed = EventEnvelopeWire.safeParse(params)
-      if (!parsed.success) return
-      if (parsed.data.type === "gateway.ready") markReady(parsed.data.payload)
-      this.dispatchEvent(parsed.data.type, parsed.data.session_id ?? "", parsed.data.payload)
-    })
-    peer.onRequest((method, params) => this.answerServerRequest(method, params))
-
-    void peer.run().catch(() => {})
-    void exited.then((code) => {
-      peer.close(new Error(`Hermes gateway exited (${code})`))
-      if (!this.stopping) for (const l of this.exitListeners) l(`Hermes gateway exited with code ${code}`)
-    })
-
-    const timeout = this.options.readyTimeoutMs ?? 30_000
-    await Promise.race([
-      ready,
-      Bun.sleep(timeout).then(() => {
-        throw new Error(`Hermes gateway did not become ready within ${timeout}ms`)
-      }),
-      exited.then((code) => {
-        throw new Error(`Hermes gateway exited during startup (code ${code})`)
-      }),
-    ])
+    let peer: JsonRpcPeer
+    if (this.options.channelFactory) {
+      peer = await this.connect(this.options.channelFactory)
+    } else {
+      try {
+        peer = await this.connect(() => this.spawnGateway("hermes-env"))
+      } catch (error) {
+        if (!(error instanceof StartupExit) || error.code !== BOOTSTRAP_FALLBACK_EXIT) throw error
+        this.options.log?.("[launch] Hermes launch env unavailable; falling back to a direct gateway spawn")
+        this.launchMode = "direct"
+        peer = await this.connect(() => this.spawnGateway("direct"))
+      }
+    }
 
     const declared = await peer
       .call<{ server_requests?: string[] }>("client.capabilities", { server_requests: true })
@@ -144,6 +138,50 @@ export class HermesRuntime implements AgentRuntime {
       subagents: has("subagent.list"),
     }
     return this.capabilities
+  }
+
+  private async connect(
+    factory: () => { channel: LineChannel; kill: () => void; exited: Promise<number> },
+  ): Promise<JsonRpcPeer> {
+    const { channel, kill, exited } = factory()
+    this.kill = kill
+    const peer = new JsonRpcPeer(channel, {
+      defaultTimeoutMs: 60_000,
+      onProtocolError: (line, reason) => this.options.log?.(`[protocol] ${reason}: ${line.slice(0, 200)}`),
+    })
+    this.peer = peer
+    let ready = false
+    let markReady: () => void = () => {}
+    const readyPromise = new Promise<void>((resolve) => (markReady = resolve))
+    peer.onNotification((method, params) => {
+      if (method !== "event") return
+      const parsed = EventEnvelopeWire.safeParse(params)
+      if (!parsed.success) return
+      if (parsed.data.type === "gateway.ready") {
+        ready = true
+        markReady()
+      }
+      this.dispatchEvent(parsed.data.type, parsed.data.session_id ?? "", parsed.data.payload)
+    })
+    peer.onRequest((method, params) => this.answerServerRequest(method, params))
+    void peer.run().catch(() => {})
+    void exited.then((code) => {
+      peer.close(new Error(`Hermes gateway exited (${code})`))
+      // Exits before readiness are startup failures, reported by the race below, not runtime crashes.
+      if (ready && !this.stopping)
+        for (const l of this.exitListeners) l(`Hermes gateway exited with code ${code}`)
+    })
+    const timeout = this.options.readyTimeoutMs ?? 30_000
+    await Promise.race([
+      readyPromise,
+      Bun.sleep(timeout).then(() => {
+        throw new Error(`Hermes gateway did not become ready within ${timeout}ms`)
+      }),
+      exited.then((code) => {
+        if (!ready) throw new StartupExit(code)
+      }),
+    ])
+    return peer
   }
 
   async stop(): Promise<void> {
@@ -369,21 +407,28 @@ export class HermesRuntime implements AgentRuntime {
     }
   }
 
-  private spawnGateway(): { channel: LineChannel; kill: () => void; exited: Promise<number> } {
+  private spawnGateway(mode: LaunchMode): {
+    channel: LineChannel
+    kill: () => void
+    exited: Promise<number>
+  } {
     const { root, python } = this.install
     const pyPath = process.env.PYTHONPATH?.trim()
-    const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn([python, "-m", "tui_gateway.entry"], {
-      cwd: this.options.cwd ?? process.cwd(),
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: {
-        ...process.env,
-        PYTHONPATH: pyPath ? `${root}:${pyPath}` : root,
-        HERMES_PYTHON_SRC_ROOT: root,
-        HERMES_PYTHON: python,
+    const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(
+      mode === "hermes-env" ? [python, BOOTSTRAP_PATH] : [python, "-m", "tui_gateway.entry"],
+      {
+        cwd: this.options.cwd ?? process.cwd(),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PYTHONPATH: pyPath ? `${root}:${pyPath}` : root,
+          HERMES_PYTHON_SRC_ROOT: root,
+          HERMES_PYTHON: python,
+        },
       },
-    })
+    )
     const log = this.options.log
     void (async () => {
       for await (const line of readLines(proc.stderr)) if (line.trim()) log?.(`[gateway] ${line}`)

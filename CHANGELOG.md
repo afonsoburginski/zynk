@@ -3,6 +3,11 @@
 ## Unreleased
 - Renamed the project from Kestrel to Zynk: package and binary `zynk`, config in `~/.config/zynk/`, state and logs in `~/.local/state/zynk/`, environment variables `ZYNK_*` (formerly `KESTREL_*`), Hermes session source `zynk`.
 - Welcome card with the gradient wordmark and sync-wave animation while Hermes connects, live model/project/toolkit rows, recent sessions and rotating tips. Gradient mark in the header.
+- Gateway now starts in the same environment `hermes --tui` builds (profile home, terminal-config bridge, install Python path) through a bootstrap shim, with a direct-spawn fallback reported by `/doctor`. Config parity verified: toolsets, MCP servers, skills, model and reasoning effort.
+- Tool calls fold into action blocks with verbs, tree rows, right-aligned durations, runtime summaries and auto-collapse. Each turn ends with a footer (duration, actions, output tokens, context). Live plan panel from `todo.updated`.
+- Composer is a rounded input box with options listed below it, grouped by category; context and contextual key hints sit under the composer.
+- Tools without a completion event now show as unfinished instead of done.
+- Fixed Enter running a stale slash suggestion when typing outran rendering.
 - Fixed skill detection in `commands.catalog` (skill keys carry a leading slash).
 - Added docs/NAMING.md with name availability and trademark risk.
 

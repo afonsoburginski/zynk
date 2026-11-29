@@ -20,11 +20,13 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 `Spinner`, `StateGlyph`, `KeyHint`, `KeyHints`, `Divider`, `Badge`, plus `formatDuration`, `formatTokens`, `truncate`.
 
 ## Conversation components (`src/tui/components`)
-- `Transcript` — sticky-bottom scrollbox; user messages on a `surface` band with a `›` marker, assistant messages as streaming Markdown, notices with state glyphs.
-- `ToolCall` — one line collapsed (glyph, label, preview, duration, `diff` marker); expanded shows summary, inline diff or the first 14 result lines.
-- `Composer` — top/bottom rule, `›` prompt, suggestion list above the input.
-- `ActivityLine` — visible only while a turn runs: current action, elapsed seconds, tool count, how to interrupt.
-- `StatusBar` — connection dot and configurable items.
+- `Transcript`: sticky-bottom scrollbox. The welcome card comes first, then blocks: user messages on a `surface` band with an accent bar `▌`, assistant messages as streaming Markdown behind a teal `●`, notices with state glyphs.
+- `ToolGroup` (`ToolCall.tsx`): consecutive tool calls fold into one block. The header shows the action count and a category summary ("1 read, 1 search, 1 command") plus the total duration; tree rows (`├ └`) show a verb from `tool-labels.ts` ("Read", "Ran", "Searched"), the target and a right-aligned duration. A runtime summary hangs below its row as `└ …`. Finished blocks longer than 4 rows collapse to their last 3 (Ctrl+O shows all). A tool the runtime never reported complete is shown as `–` unfinished, never as done.
+- `TurnFooter`: after each turn, `done  6.0s · 3 actions · 445 tokens out · context 3%`. Duration is measured by Zynk; tokens and context come from Hermes usage.
+- `PlanPanel`: the agent's task list from `todo.updated`, shown above the activity line while items are open.
+- `Composer`: a rounded input box. Options (commands, skills, paths) list below it as in Cursor's CLI: `→` marks the active row, which is bold, with description and category columns and a position counter.
+- `ActivityLine`: visible only while a turn runs. Shows the current action, elapsed time, tool count and how to interrupt.
+- `StatusBar`: two lines under the composer. One for context (connection dot, model, context %, cwd, branch), one for keyboard hints that change while a turn runs.
 
 ## Overlays (`src/tui/overlays`)
 `ListOverlay` (searchable list for commands, sessions, themes), `PermissionDialog` (inline panel with a left accent rule), `HelpOverlay`.

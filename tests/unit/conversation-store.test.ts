@@ -37,7 +37,11 @@ describe("conversationReducer", () => {
       }),
     })
     expect(done.phase).toBe("idle")
-    expect(done.items.at(-1)).toMatchObject({ kind: "assistant", text: "Hello!", streaming: false })
+    expect(done.items.findLast((i) => i.kind === "assistant")).toMatchObject({
+      text: "Hello!",
+      streaming: false,
+    })
+    expect(done.items.at(-1)).toMatchObject({ kind: "turn", status: "complete", contextPercent: 4 })
     expect(done.usage?.contextPercent).toBe(4)
   })
 
@@ -49,6 +53,11 @@ describe("conversationReducer", () => {
       { type: "message.delta", text: "Done." },
     ])
     expect(state.items.map((i) => i.kind)).toEqual(["user", "assistant", "tool", "assistant"])
+    const done = conversationReducer(state, {
+      type: "runtime",
+      event: ev({ type: "message.complete", text: "Done.", status: "complete" }),
+    })
+    expect(done.items.at(-1)).toMatchObject({ kind: "turn", toolNames: ["read_file"] })
     expect(state.items[2]).toMatchObject({ state: "done", durationS: 0.2 })
     expect(turnActivity(state)).toEqual({ toolsRun: 1, toolsDone: 1, filesTouched: 0 })
   })
@@ -61,11 +70,16 @@ describe("conversationReducer", () => {
       event: ev({ type: "message.complete", text: "", status: "interrupted" }),
     })
     expect(done.items.some((i) => i.kind === "notice" && i.text === "Turn interrupted.")).toBe(true)
+    // A tool without tool.complete is never shown as done.
+    expect(done.items.find((i) => i.kind === "tool")).toMatchObject({ state: "unfinished" })
   })
 
   test("errors surface as notices", () => {
     const state = run([{ type: "message.complete", text: "", status: "error", error: "rate limited" }])
-    expect(state.items.at(-1)).toMatchObject({ kind: "notice", level: "error", text: "rate limited" })
+    expect(state.items.findLast((i) => i.kind === "notice")).toMatchObject({
+      level: "error",
+      text: "rate limited",
+    })
   })
 
   test("ignores events from other sessions", () => {

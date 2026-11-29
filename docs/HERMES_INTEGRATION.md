@@ -2,9 +2,20 @@
 
 Verified against Hermes Agent v0.21.5 (upstream 46904a3, 2026-09-24) on 2026-11-29.
 
-## Transport
-- Zynk spawns `<python> -m tui_gateway.entry` with `PYTHONPATH=<root>` and `HERMES_PYTHON_SRC_ROOT=<root>`, the same way the stock Hermes TUI does. The interpreter and root are read from the `hermes` launcher script (`locate.ts`), never guessed from a venv.
-- Newline-delimited JSON-RPC 2.0 over stdio, peer-to-peer. stderr is captured to the Zynk log.
+## Transport and launch
+- Zynk starts `src/runtime/adapters/hermes/bootstrap.py` with the interpreter from the `hermes` launcher. The shim asks Hermes to build the child environment with the same functions `hermes --tui` uses (`build_subprocess_env(scrub_secrets=False, inherit_profile_home=True)`, `apply_terminal_config_to_env`, launch cwd into `HERMES_CWD`/`TERMINAL_CWD`/`HERMES_TUI_CWD`, `main_tui_launch._apply_tui_python_env`), then `exec`s `python -m tui_gateway.entry`. Zynk copies none of that logic, so profile home, `.env`, terminal backend settings and the install's Python path follow whatever the installed Hermes does.
+- If those functions are missing in a future Hermes, the shim exits with code 86 and Zynk falls back to a direct spawn (`PYTHONPATH=<root>`). `/doctor` shows which launch was used; the contract test fails if the functions disappear. `_apply_tui_python_env` is private to Hermes, a known coupling accepted for launch parity.
+- The gateway itself loads `~/.hermes/.env` and `config.yaml`.
+- Newline-delimited JSON-RPC 2.0 over stdio, peer-to-peer. stderr goes to the Zynk log.
+
+## Configuration parity (verified 2026-11-29)
+A session opened through Zynk, checked with `toolsets.list` and `mcp.servers.status`, against the user's `config.yaml`:
+- Model `claude-sonnet-5-5` (provider `anthropic`), reasoning effort `medium`.
+- 14 of 64 toolsets enabled (21 tools). The toolsets disabled in config (`tts`, `image_gen`, `computer_use`, `browser`) stay disabled.
+- All 6 configured MCP servers connected: github (50 tools), linkedin (15), portfolio (16), afonso-dataset (5), studio-dev (4), stormz (32).
+- `commands.catalog` reports 109 skills, honoring `skills.disabled`.
+
+The Hermes-environment launch and the direct fallback produced identical results on this machine. The launch environment differs from the direct one in the terminal-config bridge (`TERMINAL_*`) and an extra install path in `PYTHONPATH`, which is why it is the default.
 
 ## Handshake
 1. Gateway emits event `gateway.ready` (payload: `skin`, `change_events`, `replay_epoch`). Measured ~1.2–1.6 s on an M-series Mac.

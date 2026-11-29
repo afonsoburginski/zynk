@@ -1,7 +1,8 @@
 import type { RuntimeEvent, SessionInfo, TodoItem, UsageSnapshot } from "../../runtime/contracts/events"
 import type { TranscriptEntry } from "../../runtime/contracts/runtime"
 
-export type ToolState = "running" | "done"
+/** `unfinished`: the turn ended before the runtime reported this tool as complete. */
+export type ToolState = "running" | "done" | "unfinished"
 
 export interface ToolItem {
   kind: "tool"
@@ -23,6 +24,16 @@ export type TranscriptItem =
   | ToolItem
   | { kind: "notice"; id: string; level: "info" | "warn" | "error" | "success"; text: string }
   | { kind: "command"; id: string; command: string; output: string }
+  | {
+      kind: "turn"
+      id: string
+      status: "complete" | "error" | "interrupted"
+      /** Measured by Zynk from submit to completion; not a backend value. */
+      durationS?: number
+      toolNames: string[]
+      outputTokens?: number
+      contextPercent?: number
+    }
 
 export type TurnPhase = "idle" | "submitting" | "streaming"
 
@@ -150,13 +161,26 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
         items = [...items, { kind: "assistant", id: nextId("a"), text: event.text, streaming: false }]
       }
       items = items.map((item) =>
-        item.kind === "tool" && item.state === "running" ? { ...item, state: "done" } : item,
+        item.kind === "tool" && item.state === "running" ? { ...item, state: "unfinished" } : item,
       )
+      const turnTools = items.slice(state.turnStartIndex).flatMap((i) => (i.kind === "tool" ? [i.name] : []))
       if (event.status === "error" && event.error) {
         items = [...items, { kind: "notice", id: nextId("n"), level: "error", text: event.error }]
       } else if (event.status === "interrupted") {
         items = [...items, { kind: "notice", id: nextId("n"), level: "warn", text: "Turn interrupted." }]
       }
+      items = [
+        ...items,
+        {
+          kind: "turn",
+          id: nextId("turn"),
+          status: event.status,
+          durationS: state.turnStartedAt ? Math.max(0, (event.at - state.turnStartedAt) / 1000) : undefined,
+          toolNames: turnTools,
+          outputTokens: event.usage?.outputTokens,
+          contextPercent: event.usage?.contextPercent,
+        },
+      ]
       return {
         ...state,
         items,

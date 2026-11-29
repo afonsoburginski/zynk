@@ -64,11 +64,13 @@ export function StatusBar({
   config,
   connection,
   width,
+  busy,
 }: {
   state: ConversationState
   config: ZynkConfig
   connection: "connecting" | "ready" | "offline"
   width: number
+  busy: boolean
 }) {
   const { theme } = useTheme()
   const parts: { text: string; color: string }[] = []
@@ -94,7 +96,7 @@ export function StatusBar({
         if (state.info.cwd) parts.push({ text: truncate(shortPath(state.info.cwd), 40), color: theme.muted })
         break
       case "branch":
-        if (state.info.branch) parts.push({ text: state.info.branch, color: theme.accentAlt })
+        if (state.info.branch) parts.push({ text: `⎇ ${state.info.branch}`, color: theme.accentAlt })
         break
       case "session":
         if (state.title) parts.push({ text: truncate(state.title, 30), color: theme.muted })
@@ -108,10 +110,24 @@ export function StatusBar({
   }
   const dot =
     connection === "ready" ? theme.success : connection === "connecting" ? theme.warning : theme.error
-  const right = width >= 100 ? "ctrl+k commands  f1 help" : "ctrl+k"
+  const hints: [string, string][] = busy
+    ? [
+        ["esc", "interrupt"],
+        ["enter", "queue follow-up"],
+        ["ctrl+o", "tool output"],
+      ]
+    : [
+        ["/", "commands"],
+        ["@", "files"],
+        ["ctrl+r", "sessions"],
+        ["ctrl+k", "palette"],
+        ["f1", "help"],
+      ]
+  let used = 0
+  const fitting = hints.filter(([k, l]) => (used += k.length + l.length + 6) <= width - 6)
   return (
-    <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
-      <text flexGrow={1}>
+    <box flexDirection="column" paddingLeft={3} paddingRight={2} flexShrink={0}>
+      <text>
         <span fg={dot}>●</span>
         {parts.map((p, i) => (
           <span key={i} fg={p.color}>
@@ -119,8 +135,18 @@ export function StatusBar({
             {p.text}
           </span>
         ))}
+        {connection === "connecting" ? <span fg={theme.subtle}> connecting to Hermes…</span> : null}
+        {connection === "offline" ? <span fg={theme.error}> Hermes offline</span> : null}
       </text>
-      <text fg={theme.subtle}>{right}</text>
+      <text>
+        {fitting.map(([k, l], i) => (
+          <span key={k}>
+            {i > 0 ? <span fg={theme.subtle}>{"  ·  "}</span> : null}
+            <span fg={theme.muted}>{k}</span>
+            <span fg={theme.subtle}>{` ${l}`}</span>
+          </span>
+        ))}
+      </text>
     </box>
   )
 }

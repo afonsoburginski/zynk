@@ -37,3 +37,20 @@ describe.skipIf(!available)(`Hermes contract (${path})`, () => {
     expect(USED_SERVER_REQUESTS.filter((r) => !requests.has(r))).toEqual([])
   })
 })
+
+describe.skipIf(!available)("Hermes launch environment", () => {
+  test("bootstrap shim can build the hermes --tui environment", () => {
+    const probe = [
+      "import hermes_bootstrap; hermes_bootstrap.harden_import_path()",
+      "from tools.environments.local import build_subprocess_env",
+      "from hermes_cli.config import apply_terminal_config_to_env",
+      "from hermes_cli import main_tui_launch",
+      "assert callable(main_tui_launch._apply_tui_python_env)",
+      "print('ok')",
+    ].join("\n")
+    const result = Bun.spawnSync([install.python, "-c", probe], {
+      env: { ...process.env, PYTHONPATH: install.root, HERMES_PYTHON_SRC_ROOT: install.root },
+    })
+    expect(result.stdout.toString().trim()).toBe("ok")
+  })
+})

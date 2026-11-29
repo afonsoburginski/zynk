@@ -1,15 +1,17 @@
 /** Drives the real TUI against the installed Hermes and prints character frames (manual visual check). */
-;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = false
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
 import { HermesRuntime } from "../src/runtime/adapters/hermes/adapter"
 import { renderApp } from "../tests/support/harness"
 
 const prompt =
-  Bun.argv[2] ?? "Read package.json with a tool and tell me the name field in one short sentence."
-const runtime = new HermesRuntime({ cwd: process.cwd(), log: () => {} })
+  Bun.argv[2] ??
+  "Look at package.json and the src folder structure, count the .tsx files with a search, then answer in two short sentences."
+const cwd = process.env.ZYNK_CWD ?? process.cwd()
+const runtime = new HermesRuntime({ cwd, log: () => {} })
 const t = await renderApp(runtime, {
-  width: Number(process.env.COLS ?? 100),
-  height: Number(process.env.ROWS ?? 30),
-  cwd: process.cwd(),
+  width: Number(process.env.COLS ?? 110),
+  height: Number(process.env.ROWS ?? 34),
+  cwd,
 })
 const settle = async (ms: number) => {
   const end = Date.now() + ms
@@ -29,28 +31,22 @@ const until = async (pred: (f: string) => boolean, ms: number) => {
   return false
 }
 
-await until((f) => f.includes("Ask anything"), 30000)
+await until((f) => f.includes("skills") && f.includes("⎇"), 30000)
+await settle(1200)
 frame("ready")
-await t.mockInput.typeText("/he")
-await settle(300)
-frame("slash suggestions")
-for (let i = 0; i < 3; i++) t.mockInput.pressKey("BACKSPACE")
-await t.mockInput.typeText(prompt)
+await t.mockInput.typeText("/mo")
+await settle(400)
+frame("slash options")
+t.mockInput.pressKey("u", { ctrl: true })
 await settle(200)
+await t.mockInput.typeText(prompt)
 t.mockInput.pressEnter()
-await until((f) => f.includes("esc to interrupt"), 20000)
+await until((f) => f.includes("esc interrupt") && f.includes("action"), 30000)
+await settle(300)
+frame("working")
+await until((f) => f.includes("tokens out") || f.includes("done  "), 180000)
 await settle(600)
-frame("streaming")
-await until((f) => !f.includes("esc to interrupt"), 120000)
-await settle(500)
 frame("complete")
-t.mockInput.pressKey("o", { ctrl: true })
-await settle(300)
-frame("tools expanded")
-t.mockInput.pressKey("k", { ctrl: true })
-await settle(300)
-frame("palette")
-t.mockInput.pressEscape()
 await runtime.stop()
 await t.dispose().catch(() => {})
 process.exit(0)

@@ -3,7 +3,6 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
-import { KeyHints } from "../design-system/components/primitives"
 import { motion } from "../design-system/tokens"
 import { themes } from "../design-system/themes"
 import { buildPalette, resolveSlash, type AppCommand, type PaletteEntry } from "../features/commands/registry"
@@ -18,6 +17,7 @@ import { Composer } from "./components/Composer"
 import { ActivityLine, StatusBar } from "./components/StatusBar"
 import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
+import { PlanPanel } from "./components/PlanPanel"
 import { InlineMark } from "../design-system/brand"
 import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
@@ -206,6 +206,11 @@ export function App(props: AppProps) {
           `Config: ${props.configPath}`,
           `Log: ${props.logger.path}`,
           `Connection: ${connection}`,
+          `Launch: ${
+            "launchMode" in runtime && runtime.launchMode === "direct"
+              ? "direct spawn (Hermes launch env unavailable; terminal-config bridge not applied)"
+              : "Hermes launch environment (same as hermes --tui)"
+          }`,
           caps
             ? `Capabilities: sessions=${caps.sessions} interrupt=${caps.interrupt} slash=${caps.slashCommands} paths=${caps.pathCompletion} subagents=${caps.subagents}`
             : "Capabilities: unknown",
@@ -364,26 +369,7 @@ export function App(props: AppProps) {
   const activeRequest = requests[0]?.request
   const composerFocused = !overlay && !activeRequest && !toolCursor && connection !== "offline"
 
-  const empty = (
-    <box flexDirection="column" paddingLeft={2} paddingTop={1}>
-      <text fg={theme.muted}>
-        {connection === "connecting"
-          ? "Starting the Hermes gateway…"
-          : "Ask anything, or type / for commands and @ to reference files."}
-      </text>
-      {connection === "ready" ? (
-        <box marginTop={1}>
-          <KeyHints
-            hints={[
-              ["ctrl+k", "commands"],
-              ["ctrl+r", "sessions"],
-              ["f1", "help"],
-            ]}
-          />
-        </box>
-      ) : null}
-    </box>
-  )
+  const empty = null
 
   return (
     <box flexDirection="column" width={width} height={height} backgroundColor={theme.bg}>
@@ -411,6 +397,7 @@ export function App(props: AppProps) {
             skillCount={palette.filter((p) => p.scope === "runtime" && p.skill).length}
             recent={recent}
             width={width}
+            height={height}
             tipSeed={props.tipSeed}
           />
         }
@@ -421,6 +408,7 @@ export function App(props: AppProps) {
           <text fg={theme.error}>{`✗ ${fatal}  ·  see ${props.logger.path}`}</text>
         </box>
       ) : null}
+      <PlanPanel todos={state.todos} width={width} />
       <ActivityLine state={state} pendingApproval={activeRequest?.kind === "approval"} />
       {activeRequest ? (
         <PermissionDialog
@@ -448,7 +436,13 @@ export function App(props: AppProps) {
         width={width}
         prefill={prefill}
       />
-      <StatusBar state={state} config={props.config} connection={connection} width={width} />
+      <StatusBar
+        state={state}
+        config={props.config}
+        connection={connection}
+        width={width}
+        busy={state.phase !== "idle"}
+      />
 
       {overlay === "palette" ? (
         <ListOverlay

@@ -15,6 +15,7 @@ export interface WelcomeProps {
   skillCount: number
   recent: SessionSummary[] | null
   width: number
+  height: number
   tipSeed?: number
 }
 
@@ -47,12 +48,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function Welcome(props: WelcomeProps) {
   const { theme } = useTheme()
   const tip = useMemo(() => pickTip(props.tipSeed), [props.tipSeed])
-  const wide = props.width >= 96
-  const cardWidth = Math.min(props.width - 2, wide ? 104 : 72)
-  const leftWidth = wide ? 58 : cardWidth - 4
+  const wide = props.width >= 96 && props.height >= 26
+  const cardWidth = props.width - 2
+  const leftWidth = wide ? Math.min(64, Math.floor(cardWidth * 0.55)) : cardWidth - 6
   const pending = props.connection === "connecting"
+  // Short terminals keep the transcript usable: drop padding, the tip and the recent column.
+  const compact = props.height < 26
   const model = props.info.model
-    ? `${props.info.model}${props.info.provider ? `  ${props.info.provider}` : ""}`
+    ? `${props.info.model}${props.info.provider ? ` · ${props.info.provider}` : ""}`
     : pending
       ? "connecting to Hermes…"
       : "unknown"
@@ -68,8 +71,8 @@ export function Welcome(props: WelcomeProps) {
       borderColor={theme.border}
       paddingLeft={2}
       paddingRight={2}
-      paddingTop={1}
-      paddingBottom={1}
+      paddingTop={compact ? 0 : 1}
+      paddingBottom={compact ? 0 : 1}
     >
       <box flexDirection="row" gap={3}>
         <box flexDirection="column" width={leftWidth}>
@@ -83,7 +86,7 @@ export function Welcome(props: WelcomeProps) {
               </text>
             </box>
           </box>
-          <box flexDirection="column" marginTop={1}>
+          <box flexDirection="column" marginTop={compact ? 0 : 1}>
             <Row label="model">
               <span fg={pending ? theme.subtle : theme.fg}>{truncate(model, leftWidth - 10)}</span>
             </Row>
@@ -132,10 +135,12 @@ export function Welcome(props: WelcomeProps) {
           </box>
         ) : null}
       </box>
-      <box flexDirection="row" marginTop={1}>
-        <text fg={theme.accentAlt}>tip </text>
-        <text fg={theme.muted}>{truncate(tip, cardWidth - 10)}</text>
-      </box>
+      {compact ? null : (
+        <box flexDirection="row" marginTop={1}>
+          <text fg={theme.accentAlt}>tip </text>
+          <text fg={theme.muted}>{truncate(tip, cardWidth - 10)}</text>
+        </box>
+      )}
     </box>
   )
 }

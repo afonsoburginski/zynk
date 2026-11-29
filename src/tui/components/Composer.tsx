@@ -8,7 +8,7 @@ import { glyphs } from "../../design-system/tokens"
 import { truncate } from "../../design-system/components/primitives"
 import { useTheme } from "../theme-context"
 
-type Suggestion = { value: string; label: string; meta: string }
+type Suggestion = { value: string; label: string; meta: string; tag?: string }
 
 export interface ComposerProps {
   focused: boolean
@@ -83,7 +83,8 @@ export function Composer(props: ComposerProps) {
       return filterPalette(props.palette, slashQuery, 30).map((e) => ({
         value: `/${e.name}`,
         label: `/${e.name}`,
-        meta: e.scope === "runtime" && e.skill ? `skill · ${e.description}` : e.description,
+        meta: e.description,
+        tag: e.scope === "app" ? "zynk" : e.skill ? "skill" : e.category.toLowerCase(),
       }))
     }
     if (mention !== null) {
@@ -113,7 +114,9 @@ export function Composer(props: ComposerProps) {
   const submit = () => {
     const raw = ref.current?.plainText ?? text
     if (!raw.trim()) return
-    if (suggestions.length > 0 && slashQuery !== null) {
+    // Decide from the submitted text, not from rendered state: fast typing can outrun a render.
+    const isBareSlash = raw.startsWith("/") && !/\s/.test(raw.trim())
+    if (isBareSlash && suggestions.length > 0 && slashQuery !== null) {
       const pick = suggestions[selected]
       // Enter on a partially typed command runs the highlighted match.
       if (pick && pick.value !== raw.trim()) {
@@ -187,37 +190,20 @@ export function Composer(props: ComposerProps) {
   const lines = Math.min(8, Math.max(1, text.split("\n").length))
   const start = Math.max(0, Math.min(selected - MAX_VISIBLE + 1, suggestions.length - MAX_VISIBLE))
   const visible = suggestions.slice(start, start + MAX_VISIBLE)
-  const labelWidth = Math.min(32, Math.max(8, ...visible.map((s) => s.label.length)) + 2)
+  const labelWidth = Math.min(30, Math.max(10, ...visible.map((s) => s.label.length)) + 2)
+  const tagWidth = Math.min(16, Math.max(0, ...visible.map((s) => (s.tag ?? "").length)) + 2)
 
   return (
-    <box flexDirection="column" flexShrink={0}>
-      {visible.length > 0 ? (
-        <box flexDirection="column" paddingLeft={2} paddingBottom={0}>
-          {visible.map((s, i) => {
-            const active = start + i === selected
-            return (
-              <box
-                key={s.value + i}
-                flexDirection="row"
-                backgroundColor={active ? theme.selection : undefined}
-              >
-                <text width={labelWidth} fg={active ? theme.fg : theme.muted}>
-                  {truncate(s.label, labelWidth - 1)}
-                </text>
-                <text fg={theme.subtle}>{truncate(s.meta, Math.max(10, props.width - labelWidth - 6))}</text>
-              </box>
-            )
-          })}
-        </box>
-      ) : null}
+    <box flexDirection="column" flexShrink={0} paddingLeft={1} paddingRight={1}>
       <box
         flexDirection="row"
-        border={["top", "bottom"]}
+        border
+        borderStyle="rounded"
         borderColor={props.focused ? theme.borderStrong : theme.border}
         paddingLeft={1}
         paddingRight={1}
       >
-        <text fg={props.busy ? theme.subtle : theme.accent}>{glyphs.prompt} </text>
+        <text fg={props.busy ? theme.subtle : theme.accent}>{"→ "}</text>
         <textarea
           ref={ref}
           focused={props.focused}
@@ -237,6 +223,40 @@ export function Composer(props: ComposerProps) {
           }}
         />
       </box>
+      {visible.length > 0 ? (
+        <box flexDirection="column" paddingLeft={3} paddingTop={0}>
+          {visible.map((s, i) => {
+            const active = start + i === selected
+            return (
+              <box key={s.value + i} flexDirection="row">
+                <text width={2} fg={theme.accent}>
+                  {active ? "→" : " "}
+                </text>
+                <text width={labelWidth} fg={active ? theme.fg : theme.muted}>
+                  {active ? (
+                    <strong>{truncate(s.label, labelWidth - 1)}</strong>
+                  ) : (
+                    truncate(s.label, labelWidth - 1)
+                  )}
+                </text>
+                <text flexGrow={1} fg={active ? theme.muted : theme.subtle}>
+                  {truncate(s.meta, Math.max(10, props.width - labelWidth - tagWidth - 10))}
+                </text>
+                {s.tag ? (
+                  <text width={tagWidth} fg={theme.subtle}>
+                    {s.tag}
+                  </text>
+                ) : null}
+              </box>
+            )
+          })}
+          {suggestions.length > MAX_VISIBLE ? (
+            <text
+              fg={theme.subtle}
+            >{`  ${selected + 1}/${suggestions.length}  ↑↓ move · tab complete · enter run`}</text>
+          ) : null}
+        </box>
+      ) : null}
     </box>
   )
 }

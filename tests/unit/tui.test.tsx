@@ -22,7 +22,7 @@ async function setup(runtime = new FakeRuntime(), size = { width: 90, height: 24
     }
     throw new Error(`Timed out. Last frame:\n${t.captureCharFrame()}`)
   }
-  await until((f) => f.includes("Ask anything"))
+  await until((f) => f.includes("agents in sync") && f.includes("test-model"))
   return { t, runtime, until }
 }
 
@@ -31,7 +31,7 @@ describe("TUI", () => {
     const { t, until } = await setup()
     const frame = await until((f) => f.includes("test-model"))
     expect(frame).toContain("main")
-    expect(frame).toContain("ctrl+k commands")
+    expect(frame).toContain("ctrl+k palette")
     expect(t.captureCharFrame()).toMatchSnapshot()
   })
 
@@ -61,7 +61,9 @@ describe("TUI", () => {
     t.mockInput.pressEnter()
     const frame = await until((f) => f.includes("exports one constant") && f.includes("context 12%"))
     expect(runtime.submitted).toEqual(["explain auth"])
-    expect(frame).toContain("✓ read_file src/auth.ts 420ms")
+    expect(frame).toMatch(/✓ 1 action\s+1 read/)
+    expect(frame).toMatch(/└ ✓ Read\s+src\/auth\.ts\s+420ms/)
+    expect(frame).toMatch(/done\s+[\d.]+(ms|s)\s+·\s+1 action\s+·\s+context 12%/)
     expect(frame).not.toContain("**auth**")
     t.mockInput.pressKey("o", { ctrl: true })
     await until((f) => f.includes("export const x = 1"))
@@ -137,6 +139,7 @@ describe("TUI", () => {
     const { t, until } = await setup(new FakeRuntime(), { width: 60, height: 18 })
     const frame = await until((f) => f.includes("test-model"))
     for (const line of frame.split("\n")) expect(line.length).toBeLessThanOrEqual(60)
-    expect(t.captureCharFrame()).toContain("ctrl+k")
+    expect(t.captureCharFrame()).toContain("/ commands")
+    expect(frame).not.toContain("tip ")
   })
 })
