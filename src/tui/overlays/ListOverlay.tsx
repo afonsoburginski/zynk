@@ -1,6 +1,6 @@
 import { useKeyboard } from "@opentui/react"
 import { useMemo, useState } from "react"
-import { fuzzyScore } from "../../features/commands/registry"
+import { matchScore } from "../../features/commands/registry"
 import { truncate } from "../../design-system/components/primitives"
 import { useTheme } from "../theme-context"
 
@@ -51,11 +51,7 @@ export function ListOverlay<T>(props: ListOverlayProps<T>) {
     if (!query) return props.items
     return props.items
       .map((item) => {
-        const label = fuzzyScore(query, item.label)
-        const group = fuzzyScore(query, item.group ?? "")
-        const detail = fuzzyScore(query, item.detail ?? "")
-        const score = label ?? (group !== null ? group - 100 : detail !== null ? detail - 200 : null)
-        return { item, score }
+        return { item, score: matchScore(query, item.label, item.group, item.detail) }
       })
       .filter((x): x is { item: ListItem<T>; score: number } => x.score !== null)
       .sort((a, b) => b.score - a.score)
@@ -166,7 +162,15 @@ export function ListOverlay<T>(props: ListOverlayProps<T>) {
             }}
           />
         </box>
-        <box flexDirection="column" marginTop={1} height={capacity}>
+        <box
+          flexDirection="column"
+          marginTop={1}
+          height={capacity}
+          onMouseScroll={(e) => {
+            if (!e.scroll) return
+            move(e.scroll.direction === "up" ? -Math.max(1, e.scroll.delta) : Math.max(1, e.scroll.delta))
+          }}
+        >
           {props.loading ? (
             <text fg={theme.subtle}>Loading…</text>
           ) : visible.length === 0 ? (
@@ -184,7 +188,17 @@ export function ListOverlay<T>(props: ListOverlayProps<T>) {
               const active = row.index === clamped
               const fg = item.disabled ? theme.subtle : active ? theme.fg : theme.muted
               return (
-                <box key={item.id} flexDirection="row" backgroundColor={active ? theme.selection : undefined}>
+                <box
+                  key={item.id}
+                  flexDirection="row"
+                  backgroundColor={active ? theme.selection : undefined}
+                  onMouseDown={() => {
+                    if (item.disabled) return
+                    // First click highlights; clicking the highlighted row selects it.
+                    if (active) props.onSelect(item)
+                    else setIndex(row.index)
+                  }}
+                >
                   <text width={2} fg={theme.accent}>
                     {active ? "→" : " "}
                   </text>
@@ -213,7 +227,7 @@ export function ListOverlay<T>(props: ListOverlayProps<T>) {
           <text flexGrow={1} fg={theme.subtle}>
             {props.footer ? truncate(props.footer, panelWidth - 30) : ""}
           </text>
-          <text fg={theme.subtle}>↑↓ move · enter select · esc close</text>
+          <text fg={theme.subtle}>↑↓/scroll move · enter/click select · esc close</text>
         </box>
       </box>
     </box>

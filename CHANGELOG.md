@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Two-pane model picker: connected providers with model counts on the left, models with reasoning/fast/featured/current badges on the right; multi-word search across all connected providers; session or global scope (Ctrl+G); keyboard, wheel/touchpad and click.
+- Every list panel scrolls with the mouse wheel or touchpad and selects with a click (first click highlights, second selects).
+- Multi-word search in all panels ("opus 5" matches "claude-opus-5-5").
+- New mark: a twisted ribbon loop raymarched into spaced uppercase glyphs over a dotted halo, in grays.
 - Hermes client commands with the stock TUI's semantics: model picker (`model.options` + `config.set model`, expensive-model confirmation), `/reasoning`, `/fast`, `/busy`, `/yolo`, `/verbose`, `/personality`, `/compress`, `/undo`, `/retry`, `/steer`, `/status`, `/usage`, `/title`, `/save`, `/reload-mcp`, `/reload`, `/reload-skills`, `/bg`, `/btw`, `/plugins`, `/tools`, `/skills`, `/agents`, `/branch`.
 - Grouped, searchable picker panel with disabled rows, current-item marker and an opaque backdrop.
 - The mark is now a raymarched 3D "Z" shaded in grayscale glyphs; it sways, spins on drag and pauses when the terminal loses focus.

@@ -30,9 +30,11 @@ import {
   type ClientCommandContext,
   type PickerItem,
   type PickerSpec,
+  type ModelPickerSpec,
 } from "../features/commands/hermes-client"
+import { ModelPicker } from "./overlays/ModelPicker"
 
-type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | null
+type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | null
 
 interface PendingRequest {
   request: UserRequest
@@ -77,6 +79,7 @@ export function App(props: AppProps) {
   const [recent, setRecent] = useState<SessionSummary[] | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [picker, setPicker] = useState<PickerSpec | null>(null)
+  const [modelPicker, setModelPicker] = useState<ModelPickerSpec | null>(null)
   const latest = useRef(state)
   latest.current = state
   const [requests, setRequests] = useState<PendingRequest[]>([])
@@ -287,6 +290,10 @@ export function App(props: AppProps) {
     openPicker: (spec) => {
       setPicker(spec)
       setOverlay("picker")
+    },
+    openModelPicker: (spec) => {
+      setModelPicker(spec)
+      setOverlay("model")
     },
     submitPrompt: (text) => submit(text),
     updateInfo: (info) =>
@@ -546,6 +553,17 @@ export function App(props: AppProps) {
         />
       ) : null}
       {overlay === "help" ? <HelpOverlay width={width} onClose={() => setOverlay(null)} /> : null}
+      {overlay === "model" && modelPicker ? (
+        <ModelPicker
+          spec={modelPicker}
+          width={width}
+          height={height}
+          onClose={() => {
+            setOverlay(null)
+            setModelPicker(null)
+          }}
+        />
+      ) : null}
       {overlay === "picker" && picker ? (
         <ListOverlay
           key={picker.title + picker.items.length}

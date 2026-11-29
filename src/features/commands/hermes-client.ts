@@ -26,6 +26,27 @@ export interface PickerSpec {
   onSelect: (item: PickerItem) => void | Promise<void>
 }
 
+export interface PickerModel {
+  id: string
+  featured: boolean
+  reasoning: boolean
+  fast: boolean
+}
+
+export interface PickerProvider {
+  slug: string
+  name: string
+  authenticated: boolean
+  keyEnv?: string
+  models: PickerModel[]
+}
+
+export interface ModelPickerSpec {
+  current: { model: string; provider: string }
+  providers: PickerProvider[]
+  onSwitch: (model: string, provider: string, global: boolean) => Promise<void>
+}
+
 export interface HermesRequester {
   request<T = Record<string, unknown>>(
     method: ClientCommandMethod,
@@ -40,6 +61,7 @@ export interface ClientCommandContext {
   output: (command: string, text: string) => void
   notice: (level: "info" | "warn" | "error" | "success", text: string) => void
   openPicker: (spec: PickerSpec) => void
+  openModelPicker: (spec: ModelPickerSpec) => void
   submitPrompt: (text: string) => Promise<void>
   updateInfo: (info: Partial<SessionInfo>) => void
   lastUserText: () => string | undefined
@@ -62,6 +84,7 @@ interface ModelProvider {
   key_env?: string | null
   warning?: string | null
   featured_models?: string[] | null
+  capabilities?: Record<string, { fast?: boolean; reasoning?: boolean }> | null
 }
 
 interface ConfigSetResult {
@@ -124,38 +147,34 @@ const model: Handler = async (args, ctx) => {
     { session_id: ctx.sessionId, include_unconfigured: true },
     60_000,
   )
-  const items: PickerItem[] = []
-  let initialId: string | undefined
-  const providers = [...r.providers].sort(
-    (a, b) =>
-      Number(!!b.is_current) - Number(!!a.is_current) ||
-      Number(b.authenticated !== false) - Number(a.authenticated !== false),
-  )
-  for (const p of providers) {
-    const ready = p.authenticated !== false
-    const models = p.models?.length ? p.models : (p.featured_models ?? [])
-    for (const m of models) {
-      const current = m === r.model && p.slug === r.provider
-      const id = `${p.slug}/${m}`
-      if (current) initialId = id
-      items.push({
-        id,
-        label: m,
-        group: `${p.name}${ready ? "" : `  · needs ${p.key_env ?? "a key"}`}`,
-        hint: current ? "current" : p.featured_models?.includes(m) ? "featured" : "",
-        detail: p.warning ?? undefined,
-        disabled: !ready,
-        value: `${m} --provider ${p.slug}`,
-      })
-    }
-  }
-  ctx.openPicker({
-    title: "Model",
-    placeholder: "Search models and providers",
-    footer: "enter switch for this session  ·  /model <name> --global to persist",
-    items,
-    initialId,
-    onSelect: (item) => switchModel(ctx, `${item.value} --session`),
+  const providers: PickerProvider[] = r.providers
+    .map((p) => {
+      const featured = new Set(p.featured_models ?? [])
+      const ids = p.models?.length ? p.models : (p.featured_models ?? [])
+      return {
+        slug: p.slug,
+        name: p.name,
+        authenticated: p.authenticated !== false,
+        keyEnv: p.key_env ?? undefined,
+        models: ids.map((id) => ({
+          id,
+          featured: featured.has(id),
+          reasoning: !!p.capabilities?.[id]?.reasoning,
+          fast: !!p.capabilities?.[id]?.fast,
+        })),
+      }
+    })
+    // Current provider first, then connected ones by size; Hermes' own order breaks ties.
+    .sort(
+      (a, b) =>
+        Number(b.slug === r.provider) - Number(a.slug === r.provider) ||
+        Number(b.authenticated && b.models.length > 0) - Number(a.authenticated && a.models.length > 0),
+    )
+  ctx.openModelPicker({
+    current: { model: r.model ?? "", provider: r.provider ?? "" },
+    providers,
+    onSwitch: (id, slug, global) =>
+      switchModel(ctx, `${id} --provider ${slug} ${global ? "--global" : "--session"}`),
   })
 }
 

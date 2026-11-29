@@ -114,6 +114,28 @@ export function fuzzyScore(query: string, target: string): number | null {
   return score
 }
 
+/**
+ * Multi-word search: every whitespace-separated token must match one of the fields (fuzzy or
+ * substring). Returns the summed score, or null when any token misses. "opus 5" finds
+ * "claude-opus-5-5"; field order sets priority (earlier fields score higher).
+ */
+export function matchScore(query: string, ...fields: (string | undefined)[]): number | null {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return 0
+  let total = 0
+  for (const token of tokens) {
+    let best: number | null = null
+    fields.forEach((field, i) => {
+      if (!field) return
+      const score = fuzzyScore(token, field)
+      if (score !== null) best = Math.max(best ?? -Infinity, score - i * 150)
+    })
+    if (best === null) return null
+    total += best
+  }
+  return total
+}
+
 export function filterPalette(entries: PaletteEntry[], query: string, limit = 50): PaletteEntry[] {
   return entries
     .map((entry) => {

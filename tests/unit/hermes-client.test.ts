@@ -5,11 +5,13 @@ import {
   resolveClientCommand,
   type ClientCommandContext,
   type PickerSpec,
+  type ModelPickerSpec,
 } from "../../src/features/commands/hermes-client"
 
 function harness(responses: Record<string, (params: Record<string, unknown>) => unknown>) {
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const pickers: PickerSpec[] = []
+  const modelPickers: ModelPickerSpec[] = []
   const notices: string[] = []
   const ctx: ClientCommandContext = {
     hermes: {
@@ -24,13 +26,14 @@ function harness(responses: Record<string, (params: Record<string, unknown>) => 
     output: () => {},
     notice: (_l, text) => notices.push(text),
     openPicker: (spec) => pickers.push(spec),
+    openModelPicker: (spec) => modelPickers.push(spec),
     submitPrompt: async () => {},
     updateInfo: () => {},
     lastUserText: () => "previous question",
     refreshCommands: () => {},
     adoptSession: () => {},
   }
-  return { ctx, calls, pickers, notices }
+  return { ctx, calls, pickers, modelPickers, notices }
 }
 
 describe("hermes client commands", () => {
@@ -68,10 +71,14 @@ describe("hermes client commands", () => {
       method: "model.options",
       params: { session_id: "s1", include_unconfigured: true },
     })
-    const picker = h.pickers[0]!
-    expect(picker.initialId).toBe("anthropic/m1")
-    expect(picker.items.find((i) => i.id === "openai/g1")).toMatchObject({ disabled: true })
-    await picker.onSelect(picker.items.find((i) => i.id === "anthropic/m2")!)
+    const picker = h.modelPickers[0]!
+    expect(picker.current).toEqual({ model: "m1", provider: "anthropic" })
+    expect(picker.providers[0]).toMatchObject({ slug: "anthropic", authenticated: true })
+    expect(picker.providers.find((p) => p.slug === "openai")).toMatchObject({
+      authenticated: false,
+      keyEnv: "OPENAI_API_KEY",
+    })
+    await picker.onSwitch("m2", "anthropic", false)
     expect(h.calls[1]).toEqual({
       method: "config.set",
       params: {
@@ -81,6 +88,8 @@ describe("hermes client commands", () => {
         confirm_expensive_model: false,
       },
     })
+    await picker.onSwitch("m2", "anthropic", true)
+    expect(h.calls[2]!.params.value).toBe("m2 --provider anthropic --global")
   })
 
   test("expensive models need confirmation before switching", async () => {

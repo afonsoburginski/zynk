@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { buildPalette, filterPalette, fuzzyScore, resolveSlash } from "../../src/features/commands/registry"
+import {
+  buildPalette,
+  filterPalette,
+  fuzzyScore,
+  matchScore,
+  resolveSlash,
+} from "../../src/features/commands/registry"
 import { HistoryCursor, collapsePaste, expandPastes } from "../../src/features/composer/history"
 import { loadConfig } from "../../src/infrastructure/configuration/config"
 import { redactSecrets, sanitizeTerminalText } from "../../src/infrastructure/security/sanitize"
@@ -45,6 +51,12 @@ describe("command registry", () => {
     expect(resolveSlash("/hermes:new now")).toEqual({ scope: "runtime", line: "/new now" })
     expect(resolveSlash("/model sonnet")).toEqual({ scope: "runtime", line: "/model sonnet" })
   })
+  test("multi-word search matches every token across fields", () => {
+    expect(matchScore("opus 5", "claude-opus-5-5", "Anthropic")).not.toBeNull()
+    expect(matchScore("anthropic opus", "claude-opus-5-5", "Anthropic")).not.toBeNull()
+    expect(matchScore("opus gemini", "claude-opus-5-5", "Anthropic")).toBeNull()
+  })
+
   test("fuzzy ranks prefixes first and rejects non-subsequences", () => {
     expect(fuzzyScore("mo", "model")!).toBeGreaterThan(fuzzyScore("mo", "memo")!)
     expect(fuzzyScore("xyz", "model")).toBeNull()

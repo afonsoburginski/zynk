@@ -3,8 +3,8 @@ import { useMemo } from "react"
 import { InlineMark, TAGLINE, pickTip } from "../../design-system/brand"
 import { SyncField } from "../../design-system/sync-field"
 
-const FIELD_COLS = 34
-const FIELD_ROWS = 11
+const FIELD_COLS = 43
+const FIELD_ROWS = 12
 import { truncate } from "../../design-system/components/primitives"
 import type { SessionInfo } from "../../runtime/contracts/events"
 import type { SessionSummary } from "../../runtime/contracts/runtime"
@@ -55,9 +55,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function Welcome(props: WelcomeProps) {
   const { theme } = useTheme()
   // Short terminals keep the transcript usable: drop padding, the tip and the recent column.
-  const compact = props.height < 26
+  const compact = props.height < 28
   const tip = useMemo(() => pickTip(props.tipSeed), [props.tipSeed])
-  const showField = props.width >= 76 && !compact
+  const showField = props.width >= 92 && !compact
   const wide = props.width >= 124 && props.height >= 26
   const cardWidth = props.width - 2
   const recentWidth = wide ? Math.min(44, Math.floor(cardWidth * 0.3)) : 0
