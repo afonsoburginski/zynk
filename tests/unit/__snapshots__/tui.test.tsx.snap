@@ -24,6 +24,6 @@ exports[`TUI empty state shows model, branch and hints 1`] = `
  │ → Message Hermes — / commands, @ files                                               │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────╯ 
    ● test-model  ·  /tmp/project  ·  ⎇ main                                               
-   / commands  ·  @ files  ·  ctrl+r sessions  ·  ctrl+k palette  ·  f1 help              
+   / commands  ·  @ files  ·  ctrl+w workflow  ·  ctrl+r sessions                         
 "
 `;

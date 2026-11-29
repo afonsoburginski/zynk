@@ -31,7 +31,7 @@ describe("TUI", () => {
     const { t, until } = await setup()
     const frame = await until((f) => f.includes("test-model"))
     expect(frame).toContain("main")
-    expect(frame).toContain("ctrl+k palette")
+    expect(frame).toContain("ctrl+w workflow")
     expect(t.captureCharFrame()).toMatchSnapshot()
   })
 
