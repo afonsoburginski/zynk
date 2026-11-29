@@ -460,6 +460,7 @@ export function App(props: AppProps) {
             height={height}
             animate={state.items.length === 0 && props.config.motion !== "reduced"}
             busy={state.phase !== "idle"}
+            markStyle={props.config.mark}
             tipSeed={props.tipSeed}
           />
         }

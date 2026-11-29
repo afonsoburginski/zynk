@@ -5,19 +5,19 @@ import { useTheme } from "../tui/theme-context"
 import { mix } from "./brand"
 
 /**
- * Luminance ramp, darkest to brightest: dots for the halo, then uppercase glyphs. Printed on a
- * spaced grid (glyph + space) so every sample is a square cell, the way glyph-art renders read.
+ * Luminance ramp, darkest to brightest, 24 steps: dots and thin punctuation for the halo and
+ * shadows, lowercase for mid-tones, the brand capitals and heavy glyphs for highlights. More
+ * steps and finer glyphs read as a smoother surface at terminal resolution.
  */
-export const RAMP = " .:=+ZYNKSO0$#&"
+export const RAMP = " .·,:;-~=+*ncvzyukxZYNK#%@"
 
 const TICK_MS = 80
-/** A glyph plus a space is about as wide as a cell is tall. */
-const SAMPLE_ASPECT = 1.02
-const MAX_STEPS = 90
+/** Terminal cells are about twice as tall as they are wide. */
+const CELL_ASPECT = 2.05
+const MAX_STEPS = 64
 const HIT_EPS = 0.003
 const FAR = 7
-/** The twist makes the field non-Euclidean; under-stepping keeps the march from overshooting. */
-const STEP_SCALE = 0.6
+const STEP_SCALE = 1
 
 type V3 = [number, number, number]
 
@@ -33,18 +33,33 @@ function sdRoundBox2(x: number, y: number, hx: number, hy: number, r: number): n
   return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - r
 }
 
-/**
- * A flat ribbon swept around a ring with one full twist per lap: two faces that keep trading
- * places, the "in sync" loop.
- */
-function sdRibbon(p: V3): number {
-  const angle = Math.atan2(p[2], p[0])
-  const radial = Math.hypot(p[0], p[2]) - 0.78
-  const c = Math.cos(angle)
-  const s = Math.sin(angle)
-  const qx = radial * c - p[1] * s
-  const qy = radial * s + p[1] * c
-  return sdRoundBox2(qx, qy, 0.34, 0.055, 0.03)
+function sdBox2(px: number, py: number, hx: number, hy: number): number {
+  const dx = Math.abs(px) - hx
+  const dy = Math.abs(py) - hy
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
+}
+
+function sdSegment2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const pax = px - ax
+  const pay = py - ay
+  const bax = bx - ax
+  const bay = by - ay
+  const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)))
+  return Math.hypot(pax - bax * h, pay - bay * h)
+}
+
+/** Signed distance to a "Z" in the XY plane: two bars and a thick diagonal. */
+function sdZ2(x: number, y: number): number {
+  const bars = Math.min(sdBox2(x, y - 0.62, 0.72, 0.17), sdBox2(x, y + 0.62, 0.72, 0.17))
+  const diagonal = sdSegment2(x, y, 0.55, 0.48, -0.55, -0.48) - 0.17
+  return Math.min(bars, diagonal)
+}
+
+/** The Z extruded along depth with rounded edges. */
+function sdShape(p: V3): number {
+  const wx = sdZ2(p[0], p[1])
+  const wy = Math.abs(p[2]) - 0.24
+  return Math.min(Math.max(wx, wy), 0) + Math.hypot(Math.max(wx, 0), Math.max(wy, 0)) - 0.04
 }
 
 function rotate(p: V3, yaw: number, pitch: number): V3 {
@@ -68,7 +83,7 @@ function normalAt(p: V3, yaw: number, pitch: number): V3 {
   const e = 0.002
   const n: V3 = [0, 0, 0]
   for (const k of TETRA) {
-    const d = sdRibbon(rotate([p[0] + k[0] * e, p[1] + k[1] * e, p[2] + k[2] * e], yaw, pitch))
+    const d = sdShape(rotate([p[0] + k[0] * e, p[1] + k[1] * e, p[2] + k[2] * e], yaw, pitch))
     n[0] += k[0] * d
     n[1] += k[1] * d
     n[2] += k[2] * d
@@ -79,41 +94,58 @@ function normalAt(p: V3, yaw: number, pitch: number): V3 {
 const LIGHT = norm([-0.5, 0.75, -0.6])
 
 /** Luminance for a ray: shaded surface on a hit, otherwise a faint halo from the closest approach. */
-function shade(origin: V3, dir: V3, yaw: number, pitch: number): number {
-  let dist = 0
+/** The Z fits inside this sphere around the origin; rays that miss it skip the march. */
+const BOUND_R = 1.7
+
+function shade(origin: V3, dir: V3, yaw: number, pitch: number, sweep: number): number {
+  // Closest approach of the ray to the sphere centre: a cheap, smooth halo for misses.
+  const along = -dot(origin, dir)
+  const miss = Math.hypot(origin[0] + dir[0] * along, origin[1] + dir[1] * along, origin[2] + dir[2] * along)
+  // The halo has faded to zero before the bound, so skipping the march leaves no seam.
+  if (miss > BOUND_R) return 0
+  let dist = Math.max(0, along - BOUND_R)
   let closest = Infinity
   for (let i = 0; i < MAX_STEPS; i++) {
     const p: V3 = [origin[0] + dir[0] * dist, origin[1] + dir[1] * dist, origin[2] + dir[2] * dist]
-    const d = sdRibbon(rotate(p, yaw, pitch))
+    const d = sdShape(rotate(p, yaw, pitch))
     closest = Math.min(closest, d)
     if (d < HIT_EPS) {
       const n = normalAt(p, yaw, pitch)
-      // Ribbon faces are two-sided: light whichever side faces the camera.
-      const facing = dot(n, dir) > 0 ? ([-n[0], -n[1], -n[2]] as V3) : n
+      const facing = n
       const diffuse = Math.max(0, dot(facing, LIGHT))
       const half = norm([LIGHT[0] - dir[0], LIGHT[1] - dir[1], LIGHT[2] - dir[2]])
       const specular = Math.pow(Math.max(0, dot(facing, half)), 24)
-      return Math.min(1, 0.3 + 0.55 * diffuse + 0.4 * specular)
+      // A soft diagonal band of light travels across the letter, giving faces a gradient.
+      const band = 0.5 + 0.5 * Math.cos((p[0] - p[1]) * 2.4 - sweep)
+      return Math.min(1, Math.max(0.24, 0.22 + 0.5 * diffuse + 0.3 * specular + 0.22 * band))
     }
     dist += d * STEP_SCALE
     if (dist > FAR) break
   }
   // Halo: stays inside the dot range of the ramp so the background never reads as surface.
-  return Math.max(0, 0.18 - closest * 0.32)
+  return Math.max(0, 0.2 - closest * 0.36)
 }
 
 export interface MarkPose {
   yaw: number
   pitch: number
+  /** Phase of the travelling light band, in radians. */
+  sweep?: number
 }
 
 /**
- * Raymarches the ribbon on a square-sample grid and returns luminance 0..1 per sample.
+ * Raymarches the mark one sample per terminal cell and returns luminance 0..1 per cell.
  * Pure: deterministic for a given size and pose.
  */
-export function renderMark(samplesX: number, rows: number, pose: MarkPose): number[][] {
-  const origin: V3 = [0, 0, -3.1]
-  const aspect = (samplesX / rows) * SAMPLE_ASPECT
+export function renderMark(
+  samplesX: number,
+  rows: number,
+  pose: MarkPose,
+  /** Height/width of one sample: a glyph cell is ~2.05, a braille dot ~1.0. */
+  sampleAspect = CELL_ASPECT,
+): number[][] {
+  const origin: V3 = [0, 0, -3.2]
+  const aspect = samplesX / rows / sampleAspect
   const scale = 0.62
   const out: number[][] = []
   for (let r = 0; r < rows; r++) {
@@ -121,7 +153,15 @@ export function renderMark(samplesX: number, rows: number, pose: MarkPose): numb
     for (let c = 0; c < samplesX; c++) {
       const u = ((c + 0.5) / samplesX) * 2 - 1
       const v = 1 - ((r + 0.5) / rows) * 2
-      row.push(shade(origin, norm([u * aspect * scale * 0.5, v * scale * 0.5, 1]), pose.yaw, pose.pitch))
+      row.push(
+        shade(
+          origin,
+          norm([u * aspect * scale * 0.5, v * scale * 0.5, 1]),
+          pose.yaw,
+          pose.pitch,
+          pose.sweep ?? 0,
+        ),
+      )
     }
     out.push(row)
   }
@@ -133,7 +173,48 @@ export function glyphFor(v: number): string {
   return RAMP[Math.min(RAMP.length - 1, Math.floor(v * RAMP.length))]!
 }
 
-const LEVELS = 8
+/** 4×4 Bayer matrix, normalised to (0,1): ordered dithering turns luminance into dot density. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16)
+
+/** Bit for each dot of a braille cell, indexed [row][col] (Unicode braille patterns, U+2800). */
+const BRAILLE_BITS = [
+  [0x01, 0x08],
+  [0x02, 0x10],
+  [0x04, 0x20],
+  [0x40, 0x80],
+]
+
+/**
+ * Braille rendering: each terminal cell holds a 2×4 grid of dots, 8× the glyph resolution. Dots
+ * are lit by ordered dithering against the luminance; the cell's mean luminance drives its gray.
+ */
+export function renderBraille(cols: number, rows: number, pose: MarkPose): { ch: string; v: number }[][] {
+  const lum = renderMark(cols * 2, rows * 4, pose, CELL_ASPECT / 2)
+  const out: { ch: string; v: number }[][] = []
+  for (let r = 0; r < rows; r++) {
+    const line: { ch: string; v: number }[] = []
+    for (let c = 0; c < cols; c++) {
+      let bits = 0
+      let sum = 0
+      for (let dy = 0; dy < 4; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const y = r * 4 + dy
+          const x = c * 2 + dx
+          const v = lum[y]![x]!
+          sum += v
+          // Halo values stay dark: braille dots there read as noise rather than glow.
+          const surface = v >= 0.24 ? 0.25 + (v - 0.24) * 1.1 : 0
+          if (surface > BAYER[(y % 4) * 4 + (x % 4)]!) bits |= BRAILLE_BITS[dy]![dx]!
+        }
+      }
+      line.push({ ch: String.fromCharCode(0x2800 + bits), v: sum / 8 })
+    }
+    out.push(line)
+  }
+  return out
+}
+
+const LEVELS = 12
 
 export interface SyncFieldProps {
   cols: number
@@ -142,19 +223,21 @@ export interface SyncFieldProps {
   animate: boolean
   /** Connecting or working: the mark sways faster. */
   energetic?: boolean
+  /** `braille`: 2×4 dots per cell (8× resolution). `glyph`: one shaded character per cell. */
+  style?: "braille" | "glyph"
 }
 
 /**
- * The Zynk mark: a twisted ribbon loop raymarched into spaced uppercase glyphs over a dotted halo,
- * in grays. It turns on its own and spins when dragged.
+ * The Zynk mark: a 3D "Z" raymarched one glyph per cell over a dotted halo, in grays.
+ * It sways on its own and spins when dragged.
  */
-export function SyncField({ cols, rows, animate, energetic = false }: SyncFieldProps) {
+export function SyncField({ cols, rows, animate, energetic = false, style = "braille" }: SyncFieldProps) {
   const { theme } = useTheme()
   const ref = useRef<BoxRenderable>(null)
   const [t, setT] = useState(0.9)
   const [focused, setFocused] = useState(true)
   const [spin, setSpin] = useState(0)
-  const pose = useRef<MarkPose>({ yaw: 0.4, pitch: 0.95 })
+  const pose = useRef<MarkPose>({ yaw: 0.35, pitch: -0.12 })
   const dragFrom = useRef<number | null>(null)
 
   // Hidden terminals get no frames: pausing on blur saves CPU and avoids redraw bursts on return.
@@ -169,15 +252,24 @@ export function SyncField({ cols, rows, animate, energetic = false }: SyncFieldP
   }, [running, energetic])
 
   // Target pose: a slow sway plus whatever spin the user dragged in; eased per tick.
-  const target: MarkPose = { yaw: t * 0.45 + spin, pitch: 0.95 + 0.18 * Math.sin(t * 0.37) }
+  // Sway within ±0.6 rad so the letter never turns edge-on and always reads as a Z.
+  const target: MarkPose = { yaw: 0.55 * Math.sin(t * 0.6) + spin, pitch: -0.12 + 0.1 * Math.sin(t * 0.41) }
   const ease = animate ? 0.18 : 1
   pose.current = {
     yaw: pose.current.yaw + (target.yaw - pose.current.yaw) * ease,
     pitch: pose.current.pitch + (target.pitch - pose.current.pitch) * ease,
   }
   const { yaw, pitch } = pose.current
-  const samples = Math.ceil(cols / 2)
-  const lum = useMemo(() => renderMark(samples, rows, { yaw, pitch }), [samples, rows, yaw, pitch])
+  const sweep = t * 1.3
+  const cells = useMemo(
+    () =>
+      style === "braille"
+        ? renderBraille(cols, rows, { yaw, pitch, sweep })
+        : renderMark(cols, rows, { yaw, pitch, sweep }).map((row) =>
+            row.map((v) => ({ ch: glyphFor(v), v })),
+          ),
+    [style, cols, rows, yaw, pitch, sweep],
+  )
 
   const grays = useMemo(
     () =>
@@ -201,16 +293,14 @@ export function SyncField({ cols, rows, animate, energetic = false }: SyncFieldP
       }}
       onMouseUp={() => (dragFrom.current = null)}
     >
-      {lum.map((row, r) => {
+      {cells.map((row, r) => {
         // Runs of equal gray share a span, keeping a frame to a few dozen nodes.
         const runs: { color: string; text: string }[] = []
-        for (const v of row) {
-          const ch = glyphFor(v)
+        for (const { ch, v } of row) {
           const color = grays[Math.min(LEVELS - 1, Math.floor(v * LEVELS))]!
           const last = runs[runs.length - 1]
-          const cell = last ? ` ${ch}` : ch
-          if (last && last.color === color) last.text += cell
-          else runs.push({ color, text: cell })
+          if (last && last.color === color) last.text += ch
+          else runs.push({ color, text: ch })
         }
         return (
           <text key={r}>

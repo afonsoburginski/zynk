@@ -12,6 +12,8 @@ export const ConfigSchema = z.object({
   layout: z.enum(["minimal", "focus"]).default("minimal"),
   /** `reduced` freezes decorative animation (the welcome field); spinners still show activity. */
   motion: z.enum(["full", "reduced"]).default("full"),
+  /** How the welcome mark is drawn: braille dots (finer) or shaded glyphs. */
+  mark: z.enum(["braille", "glyph"]).default("braille"),
   transcript: z
     .object({
       showReasoning: z.boolean().default(false),

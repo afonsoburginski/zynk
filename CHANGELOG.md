@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The mark is a 3D "Z" again, now rendered in braille dots by default (2×4 per cell, ordered dithering) for a much finer image, with a travelling light band; `"mark": "glyph"` keeps a dense one-glyph-per-cell version. Fixed a bug that rendered the mark at half horizontal resolution.
 - Two-pane model picker: connected providers with model counts on the left, models with reasoning/fast/featured/current badges on the right; multi-word search across all connected providers; session or global scope (Ctrl+G); keyboard, wheel/touchpad and click.
 - Every list panel scrolls with the mouse wheel or touchpad and selects with a click (first click highlights, second selects).
 - Multi-word search in all panels ("opus 5" matches "claude-opus-5-5").

@@ -10,6 +10,7 @@
   "density": "comfortable",
   "layout": "minimal",
   "motion": "full",
+  "mark": "braille",
   "transcript": { "showReasoning": false, "expandToolsByDefault": false },
   "statusBar": { "items": ["model", "context", "cwd", "branch"] }
 }
@@ -18,7 +19,8 @@
 | Key | Values | Notes |
 |---|---|---|
 | `theme` | `midnight`, `daylight`, `mono` | Set live with `/theme` |
-| `motion` | `full`, `reduced` | `reduced` freezes the welcome field |
+| `motion` | `full`, `reduced` | `reduced` freezes the welcome mark |
+| `mark` | `braille`, `glyph` | Braille dots (finer, default) or shaded characters |
 | `statusBar.items` | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session` | Order is preserved |
 | `density`, `layout`, `transcript.*` | see schema | Reserved; not applied yet |
 

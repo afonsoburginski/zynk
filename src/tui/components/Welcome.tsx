@@ -3,8 +3,6 @@ import { useMemo } from "react"
 import { InlineMark, TAGLINE, pickTip } from "../../design-system/brand"
 import { SyncField } from "../../design-system/sync-field"
 
-const FIELD_COLS = 43
-const FIELD_ROWS = 12
 import { truncate } from "../../design-system/components/primitives"
 import type { SessionInfo } from "../../runtime/contracts/events"
 import type { SessionSummary } from "../../runtime/contracts/runtime"
@@ -23,6 +21,7 @@ export interface WelcomeProps {
   /** Animate the field; Zynk stops it once the conversation starts or with reduced motion. */
   animate: boolean
   busy: boolean
+  markStyle?: "braille" | "glyph"
   tipSeed?: number
 }
 
@@ -57,13 +56,16 @@ export function Welcome(props: WelcomeProps) {
   // Short terminals keep the transcript usable: drop padding, the tip and the recent column.
   const compact = props.height < 28
   const tip = useMemo(() => pickTip(props.tipSeed), [props.tipSeed])
+  // The mark scales with the window: more cells means a finer image.
+  const fieldRows = Math.max(10, Math.min(18, Math.floor(props.height * 0.42)))
+  const fieldCols = Math.max(34, Math.min(64, Math.floor(props.width * 0.36), Math.round(fieldRows * 3.4)))
   const showField = props.width >= 92 && !compact
   const wide = props.width >= 124 && props.height >= 26
   const cardWidth = props.width - 2
   const recentWidth = wide ? Math.min(44, Math.floor(cardWidth * 0.3)) : 0
   const leftWidth = Math.max(
     24,
-    cardWidth - 6 - (showField ? FIELD_COLS + 3 : 0) - (wide ? recentWidth + 3 : 0),
+    cardWidth - 6 - (showField ? fieldCols + 3 : 0) - (wide ? recentWidth + 3 : 0),
   )
   const pending = props.connection === "connecting"
   const model = props.info.model
@@ -89,10 +91,11 @@ export function Welcome(props: WelcomeProps) {
       <box flexDirection="row" gap={3}>
         {showField ? (
           <SyncField
-            cols={FIELD_COLS}
-            rows={FIELD_ROWS}
+            cols={fieldCols}
+            rows={fieldRows}
             animate={props.animate}
             energetic={pending || props.busy}
+            style={props.markStyle}
           />
         ) : null}
         <box flexDirection="column" width={leftWidth}>
