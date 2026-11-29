@@ -8,10 +8,10 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 - **State glyphs:** `○ pending · ◌ queued · ◇ running · ◷ waiting · ⊘ blocked · ◆ approval · ✓ done · ✗ failed · – cancelled · ↷ skipped · ↻ retrying`. Shapes differ as well as colors, so states read in the `mono` theme and for color-blind users.
 
 ## Themes (`src/design-system/themes.ts`)
-`midnight` (default, dark), `daylight` (light), `mono`. Accent is blue with a teal secondary.
+`graphite` (default: neutral near-black, white accents), `paper` (warm light), `sage` / `sage-dark` (green-gray with olive accent), `void` (pure black and white), `harbor` (slate with soft blue), plus `midnight`, `daylight` and `mono`. All are original palettes; none reproduces a product's branding.
 
 ## Brand (`src/design-system/brand.tsx`, `sync-field.tsx`)
-- **Sync field:** the identity. A 30×9 interactive ASCII field where a "Z" emerges from a density ramp (` .·:-=+*nykzZYNK#`) modulated by two interfering circular waves, two agents in sync. Hovering moves the second wave source to the pointer; clicking sends an expanding ripple. It moves faster while Hermes connects or a turn runs, and freezes once the conversation starts or with `"motion": "reduced"`. Colors come from 7 buckets between `subtle`, `accent` and `accentAlt`, and same-color runs share one span, so a frame costs about 30 nodes. `computeField` is pure and unit-tested.
+- **Mark:** the identity. A raymarched 3D "Z" (extruded, rounded edges) lit with diffuse, specular and rim terms, converted to glyphs through a luminance ramp (` .·:-=+ynkzYNKZ0$#`) and drawn in 8 grays between `subtle` and `fg`, like glyph-art renderers. It sways slowly, spins when dragged, turns faster while Hermes connects or works, pauses when the terminal loses focus, and freezes after the first message or with `"motion": "reduced"`. A 34×11 frame renders in about 3 ms; `renderMark` is pure and unit-tested.
 - **Welcome card:** the first transcript entry, so it scrolls away with the conversation. Shows the field, the gradient name and tagline, version, live model, project and branch, command and skill counts from `commands.catalog`, recent sessions from `session.list` (at 124+ columns), and one tip. Values the runtime has not reported yet say so ("connecting to Hermes…", "loading…") instead of showing placeholders. Below 26 rows it drops the field, the tip and padding.
 - **Inline mark:** gradient "zynk" in the card and, once the conversation has started, in the header.
 

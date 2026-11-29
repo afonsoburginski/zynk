@@ -17,7 +17,7 @@ export async function renderApp(
 ) {
   const config = ConfigSchema.parse({})
   const setup = await testRender(
-    <ThemeProvider theme={resolveTheme("midnight")}>
+    <ThemeProvider theme={resolveTheme("graphite")}>
       <App
         runtime={runtime}
         cwd={opts.cwd ?? "/tmp/project"}

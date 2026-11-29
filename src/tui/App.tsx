@@ -23,8 +23,16 @@ import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
 import { PermissionDialog } from "./overlays/PermissionDialog"
 import { useTheme } from "./theme-context"
+import { HermesRuntime } from "../runtime/adapters/hermes/adapter"
+import {
+  CLIENT_COMMANDS,
+  resolveClientCommand,
+  type ClientCommandContext,
+  type PickerItem,
+  type PickerSpec,
+} from "../features/commands/hermes-client"
 
-type Overlay = "palette" | "sessions" | "theme" | "help" | null
+type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | null
 
 interface PendingRequest {
   request: UserRequest
@@ -45,6 +53,7 @@ export interface AppProps {
   installInfo: string
   /** Fixes the welcome tip; tests pass a constant so frames are deterministic. */
   tipSeed?: number
+  loopStats?: { stalls: number; maxStallMs: number }
 }
 
 function relativeTime(epochSeconds?: number): string {
@@ -67,6 +76,9 @@ export function App(props: AppProps) {
   const [palette, setPalette] = useState<PaletteEntry[]>(buildPalette([]))
   const [recent, setRecent] = useState<SessionSummary[] | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
+  const [picker, setPicker] = useState<PickerSpec | null>(null)
+  const latest = useRef(state)
+  latest.current = state
   const [requests, setRequests] = useState<PendingRequest[]>([])
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -206,6 +218,9 @@ export function App(props: AppProps) {
           `Config: ${props.configPath}`,
           `Log: ${props.logger.path}`,
           `Connection: ${connection}`,
+          props.loopStats
+            ? `UI stalls >120ms: ${props.loopStats.stalls} (max ${Math.round(props.loopStats.maxStallMs)}ms)`
+            : "",
           `Launch: ${
             "launchMode" in runtime && runtime.launchMode === "direct"
               ? "direct spawn (Hermes launch env unavailable; terminal-config bridge not applied)"
@@ -239,6 +254,15 @@ export function App(props: AppProps) {
       const resolved = resolveSlash(text)
       if (resolved.scope === "app") return runAppCommand(resolved.command, resolved.args)
       if (!sid) return notice("warn", "No active session yet.")
+      const client = runtime instanceof HermesRuntime ? resolveClientCommand(resolved.line) : null
+      if (client && runtime instanceof HermesRuntime) {
+        try {
+          await CLIENT_COMMANDS[client.name]!(client.args, clientContext(runtime, sid))
+        } catch (error) {
+          notice("error", `/${client.name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        return
+      }
       try {
         const result = await runtime.runCommand(sid, resolved.line)
         if (result.submit) return submitPrompt(sid, result.submit, resolved.line)
@@ -254,6 +278,35 @@ export function App(props: AppProps) {
     if (!sid) return notice("warn", "Still connecting to Hermes…")
     return submitPrompt(sid, text)
   }
+
+  const clientContext = (hermes: HermesRuntime, sid: string): ClientCommandContext => ({
+    hermes,
+    sessionId: sid,
+    output: (command, text) => dispatch({ type: "command.output", command, output: text }),
+    notice,
+    openPicker: (spec) => {
+      setPicker(spec)
+      setOverlay("picker")
+    },
+    submitPrompt: (text) => submit(text),
+    updateInfo: (info) =>
+      dispatch({
+        type: "runtime",
+        event: { type: "session.info", info, sessionId: sid, seq: 0, at: Date.now(), origin: "app" },
+      }),
+    lastUserText: () => latest.current.items.findLast((i) => i.kind === "user")?.text,
+    refreshCommands: () => {
+      runtime
+        .listCommands(sid)
+        .then((cmds) => setPalette(buildPalette(cmds)))
+        .catch(() => {})
+    },
+    adoptSession: (result) => {
+      const handle = hermes.handleFromResult(result)
+      sessionRef.current = handle.id
+      dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
+    },
+  })
 
   const submitPrompt = async (sid: string, text: string, display?: string) => {
     const busy = state.phase !== "idle"
@@ -458,6 +511,7 @@ export function App(props: AppProps) {
             setOverlay(null)
             const e = item.value
             if (e.scope === "app") void runAppCommand(e.command, "")
+            else if (resolveClientCommand(`/${e.runtimeName}`)) void submit(`/${e.name}`)
             else setPrefill({ text: `/${e.name} `, nonce: Date.now() })
           }}
         />
@@ -492,6 +546,30 @@ export function App(props: AppProps) {
         />
       ) : null}
       {overlay === "help" ? <HelpOverlay width={width} onClose={() => setOverlay(null)} /> : null}
+      {overlay === "picker" && picker ? (
+        <ListOverlay
+          key={picker.title + picker.items.length}
+          title={picker.title}
+          items={picker.items}
+          placeholder={picker.placeholder}
+          footer={picker.footer}
+          initialId={picker.initialId}
+          width={width}
+          height={height}
+          onClose={() => {
+            setOverlay(null)
+            setPicker(null)
+          }}
+          onSelect={(item) => {
+            const spec = picker
+            setOverlay(null)
+            setPicker(null)
+            Promise.resolve(spec.onSelect(item as PickerItem)).catch((error) =>
+              notice("error", `${spec.title}: ${error instanceof Error ? error.message : String(error)}`),
+            )
+          }}
+        />
+      ) : null}
     </box>
   )
 }

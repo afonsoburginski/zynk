@@ -29,6 +29,7 @@ import {
   SessionListResultWire,
   SlashExecResultWire,
   SudoRequestWire,
+  type ClientCommandMethod,
 } from "./wire"
 import type { z } from "zod"
 
@@ -285,6 +286,18 @@ export class HermesRuntime implements AgentRuntime {
     return { output: clean(raw.output), notice: clean(raw.notice ?? raw.warning) }
   }
 
+  /**
+   * Typed escape hatch for Hermes client commands. Only methods listed in CLIENT_COMMAND_METHODS
+   * are callable, and the contract test checks each one exists in the installed gateway.
+   */
+  request<T = Record<string, unknown>>(
+    method: ClientCommandMethod,
+    params: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<T> {
+    return this.rpc(method, params, timeoutMs) as Promise<T>
+  }
+
   private async rpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
     if (!this.peer) throw new Error("Runtime not started")
     return this.peer.call(method, params, timeoutMs)
@@ -299,6 +312,11 @@ export class HermesRuntime implements AgentRuntime {
     } catch {
       return new Set()
     }
+  }
+
+  /** Builds a handle from any gateway result shaped like session.create (e.g. session.branch). */
+  handleFromResult(raw: unknown): SessionHandle {
+    return this.toHandle(SessionCreateResultWire.parse(raw))
   }
 
   private toHandle(raw: z.infer<typeof SessionCreateResultWire>): SessionHandle {

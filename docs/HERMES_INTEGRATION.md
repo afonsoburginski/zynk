@@ -36,6 +36,31 @@ The Hermes-environment launch and the direct fallback produced identical results
 | `complete.slash` | Available; Zynk ranks locally from the catalog |
 | `slash.exec` | Run Hermes slash commands; `send`/`skill` results are submitted as prompts, `prefill` fills the composer |
 
+## Hermes client commands
+The stock Hermes TUI handles a set of slash commands itself instead of sending them to the gateway's slash worker. Zynk implements the same ones in `src/features/commands/hermes-client.ts`, calling the same methods with the same parameters as `ui-tui/src/app/slash/commands/*`:
+
+| Command | Gateway call | Zynk UI |
+|---|---|---|
+| `/model [name]` | `model.options` (with `include_unconfigured`), `config.set model` (`<model> --provider <slug> --session`, or `--global`) | Provider-grouped picker; current model marked; providers without credentials listed but disabled; expensive-model confirmation |
+| `/reasoning [level]` | `config.get` / `config.set reasoning` | Level picker |
+| `/fast`, `/busy` | `config.get` / `config.set` | Choice picker |
+| `/yolo`, `/verbose` | `config.set` (toggle) | Notice |
+| `/personality [name]` | `config.get` / `config.set personality` | Notice |
+| `/compress [focus]` | `session.compress` | Before/after notice |
+| `/undo`, `/retry` | `session.undo` (`intent: undo` or `retry`), then resubmit | Notice |
+| `/steer <text>` | `session.steer` | Notice |
+| `/status`, `/usage` | `session.status`, `session.usage` | Output block |
+| `/title`, `/save` | `session.title`, `session.save` | Notice |
+| `/reload-mcp`, `/reload`, `/reload-skills` | `reload.mcp` (with confirmation flow), `reload.env`, `skills.reload` | Notice, confirmation picker |
+| `/bg`, `/btw` | `prompt.background`, `prompt.btw` | Notice with task id |
+| `/plugins` | `plugins.list`, `plugins.manage toggle` | Toggle list |
+| `/tools [enable|disable names]` | `toolsets.list`, `tools.configure` | Grouped toggle list (enabled / available) |
+| `/skills [query]` | `skills.manage list` / `search` | Grouped list; hub search results |
+| `/agents` | `subagent.list` | Output block |
+| `/branch [name]` | `session.branch` | Switches to the branched session |
+
+Every other Hermes command (skills, quick commands, `/cron`, ...) still goes through `slash.exec`. The methods behind client commands are listed in `CLIENT_COMMAND_METHODS` and checked by the contract test. Not yet covered: `/rollback`, `/browser`, `/voice`, `/image`, `/journey`, `/replay`, `/setup`, and the TUI-only display toggles (`/mouse`, `/density`, `/details`, `/statusbar`, `/focus`, `/skin`, `/indicator`, `/pet`), which configure the stock TUI's renderer rather than the agent.
+
 ## Events consumed
 `session.info`, `session.title`, `session.usage`, `message.start`, `message.delta`, `message.complete`, `thinking.delta`, `reasoning.delta`, `tool.start`, `tool.generating`, `tool.complete`, `todo.updated`, `status.update`, `notification.show`, `error`, `approval.cancelled`, `sessions.changed`. Others are ignored, not guessed.
 

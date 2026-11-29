@@ -7,7 +7,7 @@ export const CONFIG_VERSION = 1
 
 export const ConfigSchema = z.object({
   version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
-  theme: z.string().default("midnight"),
+  theme: z.string().default("graphite"),
   density: z.enum(["compact", "comfortable"]).default("comfortable"),
   layout: z.enum(["minimal", "focus"]).default("minimal"),
   /** `reduced` freezes decorative animation (the welcome field); spinners still show activity. */

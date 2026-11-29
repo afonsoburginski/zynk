@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Hermes client commands with the stock TUI's semantics: model picker (`model.options` + `config.set model`, expensive-model confirmation), `/reasoning`, `/fast`, `/busy`, `/yolo`, `/verbose`, `/personality`, `/compress`, `/undo`, `/retry`, `/steer`, `/status`, `/usage`, `/title`, `/save`, `/reload-mcp`, `/reload`, `/reload-skills`, `/bg`, `/btw`, `/plugins`, `/tools`, `/skills`, `/agents`, `/branch`.
+- Grouped, searchable picker panel with disabled rows, current-item marker and an opaque backdrop.
+- The mark is now a raymarched 3D "Z" shaded in grayscale glyphs; it sways, spins on drag and pauses when the terminal loses focus.
+- New themes: `graphite` (new default), `paper`, `sage`, `sage-dark`, `void`, `harbor`.
+- Disabled any-motion mouse tracking (DECSET 1003), which flooded input on pointer moves and could stutter the UI.
+- Event-loop stall monitor: stalls over 120 ms are logged and shown in `/doctor`.
 - Interactive sync field replaces the static wordmark: a "Z" emerging from interfering density waves, following the pointer and rippling on click; `motion: "reduced"` freezes it.
 - Renamed the project from Kestrel to Zynk: package and binary `zynk`, config in `~/.config/zynk/`, state and logs in `~/.local/state/zynk/`, environment variables `ZYNK_*` (formerly `KESTREL_*`), Hermes session source `zynk`.
 - Welcome card with the gradient wordmark and sync-wave animation while Hermes connects, live model/project/toolkit rows, recent sessions and rotating tips. Gradient mark in the header.

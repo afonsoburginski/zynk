@@ -1,132 +1,191 @@
-import type { BoxRenderable, MouseEvent } from "@opentui/core"
+import type { BoxRenderable } from "@opentui/core"
+import { useBlur, useFocus } from "@opentui/react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTheme } from "../tui/theme-context"
 import { mix } from "./brand"
 
-/** Density ramp from empty to solid; the brand letters sit in the dense end. */
-export const RAMP = " .·:-=+*nykzZYNK#"
+/**
+ * Luminance ramp, darkest to brightest. Letters sit in the mid-tones the way glyph-art ramps do;
+ * the brand letters are spread through it so the mark reads as text up close.
+ */
+export const RAMP = " .·:-=+ynkzYNKZ0$#"
 
-const TICK_MS = 66
-const CELL_ASPECT = 2.1
+const TICK_MS = 80
+/** Terminal cells are roughly twice as tall as wide. */
+const CELL_ASPECT = 2.05
+const MAX_STEPS = 56
+const HIT_EPS = 0.0025
+const FAR = 7
 
-type Point = { x: number; y: number }
-interface Ripple extends Point {
-  t0: number
+type V3 = [number, number, number]
+
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const norm = (a: V3): V3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1
+  return [a[0] / l, a[1] / l, a[2] / l]
 }
 
-function segmentDistance(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)))
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+function sdBox2(px: number, py: number, hx: number, hy: number): number {
+  const dx = Math.abs(px) - hx
+  const dy = Math.abs(py) - hy
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
 }
 
-/** Distance to the strokes of a "Z" laid over the unit square (x scaled by the field's aspect). */
-function zDistance(p: Point, aspect: number): number {
-  const top: [Point, Point] = [
-    { x: 0.14 * aspect, y: 0.14 },
-    { x: 0.86 * aspect, y: 0.14 },
-  ]
-  const diag: [Point, Point] = [
-    { x: 0.86 * aspect, y: 0.14 },
-    { x: 0.14 * aspect, y: 0.86 },
-  ]
-  const bottom: [Point, Point] = [
-    { x: 0.14 * aspect, y: 0.86 },
-    { x: 0.86 * aspect, y: 0.86 },
-  ]
-  return Math.min(segmentDistance(p, ...top), segmentDistance(p, ...diag), segmentDistance(p, ...bottom))
+function sdSegment2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const pax = px - ax
+  const pay = py - ay
+  const bax = bx - ax
+  const bay = by - ay
+  const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)))
+  return Math.hypot(pax - bax * h, pay - bay * h)
 }
 
-export interface FieldInput {
-  cols: number
-  rows: number
-  t: number
-  /** Second wave source; follows the pointer when it is over the field. */
-  attractor?: Point
-  ripples: Ripple[]
+/** Signed distance to a "Z" in the XY plane. */
+function sdZ2(x: number, y: number): number {
+  const bars = Math.min(sdBox2(x, y - 0.6, 0.74, 0.15), sdBox2(x, y + 0.6, 0.74, 0.15))
+  const diagonal = sdSegment2(x, y, 0.58, 0.48, -0.58, -0.48) - 0.15
+  return Math.min(bars, diagonal)
+}
+
+/** The Z extruded along Z with rounded edges. */
+function sdMark(p: V3): number {
+  const wx = sdZ2(p[0], p[1])
+  const wy = Math.abs(p[2]) - 0.2
+  return Math.min(Math.max(wx, wy), 0) + Math.hypot(Math.max(wx, 0), Math.max(wy, 0)) - 0.035
+}
+
+function rotate(p: V3, yaw: number, pitch: number): V3 {
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const x1 = p[0] * cy + p[2] * sy
+  const z1 = -p[0] * sy + p[2] * cy
+  const cp = Math.cos(pitch)
+  const sp = Math.sin(pitch)
+  return [x1, p[1] * cp - z1 * sp, p[1] * sp + z1 * cp]
+}
+
+const TETRA: V3[] = [
+  [1, -1, -1],
+  [-1, -1, 1],
+  [-1, 1, -1],
+  [1, 1, 1],
+]
+
+/** Surface normal by tetrahedral differences: four SDF samples instead of six. */
+function normalAt(p: V3, yaw: number, pitch: number): V3 {
+  const e = 0.002
+  const n: V3 = [0, 0, 0]
+  for (const k of TETRA) {
+    const d = sdMark(rotate([p[0] + k[0] * e, p[1] + k[1] * e, p[2] + k[2] * e], yaw, pitch))
+    n[0] += k[0] * d
+    n[1] += k[1] * d
+    n[2] += k[2] * d
+  }
+  return norm(n)
+}
+
+const LIGHT = norm([-0.55, 0.7, -0.65])
+
+function shade(origin: V3, dir: V3, yaw: number, pitch: number): number {
+  let dist = 0
+  for (let i = 0; i < MAX_STEPS; i++) {
+    const p: V3 = [origin[0] + dir[0] * dist, origin[1] + dir[1] * dist, origin[2] + dir[2] * dist]
+    // Rotating the sample point by the inverse pose rotates the object.
+    const d = sdMark(rotate(p, -yaw, -pitch))
+    if (d < HIT_EPS) {
+      const n = normalAt(p, -yaw, -pitch)
+      const diffuse = Math.max(0, dot(n, LIGHT))
+      const half = norm([LIGHT[0] - dir[0], LIGHT[1] - dir[1], LIGHT[2] - dir[2]])
+      const specular = Math.pow(Math.max(0, dot(n, half)), 28)
+      const rim = Math.pow(1 - Math.max(0, -dot(n, dir)), 3)
+      return Math.min(1, 0.16 + 0.62 * diffuse + 0.45 * specular + 0.18 * rim)
+    }
+    dist += d
+    if (dist > FAR) break
+  }
+  return 0
+}
+
+export interface MarkPose {
+  yaw: number
+  pitch: number
 }
 
 /**
- * Brightness 0..1 per cell: a "Z" mask modulated by two interfering circular waves (two agents
- * in sync) plus expanding pointer ripples. Pure, so it is unit-testable and cheap to profile.
+ * Raymarches the extruded Z and returns luminance 0..1 per cell. Two vertical samples per cell
+ * (cells are tall) smooth the edges. Pure: deterministic for a given size and pose.
  */
-export function computeField({ cols, rows, t, attractor, ripples }: FieldInput): number[][] {
-  const aspect = (cols - 1) / Math.max(1, rows - 1) / CELL_ASPECT
-  const a: Point = { x: aspect * (0.3 + 0.12 * Math.cos(t * 0.35)), y: 0.35 + 0.18 * Math.sin(t * 0.5) }
-  const b: Point = attractor
-    ? { x: attractor.x * aspect, y: attractor.y }
-    : { x: aspect * (0.7 + 0.12 * Math.sin(t * 0.3)), y: 0.65 + 0.18 * Math.cos(t * 0.45) }
+export function renderMark(cols: number, rows: number, pose: MarkPose): number[][] {
+  const origin: V3 = [0, 0, -3.4]
+  const aspect = cols / rows / CELL_ASPECT
+  const scale = 0.6
   const out: number[][] = []
   for (let r = 0; r < rows; r++) {
     const row: number[] = []
-    const y = rows === 1 ? 0.5 : r / (rows - 1)
     for (let c = 0; c < cols; c++) {
-      const x = (cols === 1 ? 0.5 : c / (cols - 1)) * aspect
-      const p = { x, y }
-      const s1 = Math.sin(Math.hypot(x - a.x, y - a.y) * 18 - t * 2.2)
-      const s2 = Math.sin(Math.hypot(x - b.x, y - b.y) * 18 - t * 2.2)
-      const wave = (s1 + s2 + 2) / 4
-      const mask = Math.max(0, 1 - zDistance(p, aspect) / 0.13)
-      let v = 0.03 + 0.66 * mask + wave * (0.15 + 0.3 * mask)
-      for (const rp of ripples) {
-        const age = t - rp.t0
-        const ring = Math.hypot(x - rp.x * aspect, y - rp.y) - age * 0.9
-        v += 0.6 * Math.exp(-(ring * ring) / 0.004) * Math.max(0, 1 - age / 1.6)
+      let sum = 0
+      for (const offset of [0.3, 0.7]) {
+        const u = ((c + 0.5) / cols) * 2 - 1
+        const v = 1 - ((r + offset) / rows) * 2
+        sum += shade(origin, norm([u * aspect * scale * 0.5, v * scale * 0.5, 1]), pose.yaw, pose.pitch)
       }
-      row.push(Math.max(0, Math.min(1, v)))
+      row.push(sum / 2)
     }
     out.push(row)
   }
   return out
 }
 
-const BUCKETS = 7
+const LEVELS = 8
 
 export interface SyncFieldProps {
   cols: number
   rows: number
-  /** Runs the animation; when false the field holds a still frame. */
+  /** Runs the animation; when false the mark holds its resting pose. */
   animate: boolean
-  /** Connecting or working: the waves travel faster. */
+  /** Connecting or working: the mark sways faster. */
   energetic?: boolean
 }
 
-/** Interactive ASCII field: hover moves a wave source, click sends a ripple. */
+/**
+ * The Zynk mark: a shaded 3D "Z" drawn in glyphs, monochrome like the rest of the UI. It sways on
+ * its own and spins when dragged.
+ */
 export function SyncField({ cols, rows, animate, energetic = false }: SyncFieldProps) {
   const { theme } = useTheme()
   const ref = useRef<BoxRenderable>(null)
-  const [t, setT] = useState(1.7)
-  const [attractor, setAttractor] = useState<Point | undefined>()
-  const [ripples, setRipples] = useState<Ripple[]>([])
-  const speed = energetic ? 2.2 : 1
+  const [t, setT] = useState(0.9)
+  const [focused, setFocused] = useState(true)
+  const [spin, setSpin] = useState(0)
+  const pose = useRef<MarkPose>({ yaw: 0.5, pitch: -0.18 })
+  const dragFrom = useRef<number | null>(null)
+
+  // Hidden terminals get no frames: pausing on blur saves CPU and avoids redraw bursts on return.
+  useFocus(() => setFocused(true))
+  useBlur(() => setFocused(false))
+  const running = animate && focused
 
   useEffect(() => {
-    if (!animate) return
-    const id = setInterval(() => setT((v) => v + (TICK_MS / 1000) * speed), TICK_MS)
+    if (!running) return
+    const id = setInterval(() => setT((v) => v + (TICK_MS / 1000) * (energetic ? 2.4 : 1)), TICK_MS)
     return () => clearInterval(id)
-  }, [animate, speed])
+  }, [running, energetic])
 
-  const palette = useMemo(
+  // Target pose: a slow sway plus whatever spin the user dragged in; eased per tick.
+  const target: MarkPose = { yaw: 0.55 * Math.sin(t * 0.7) + spin, pitch: -0.16 + 0.1 * Math.sin(t * 0.43) }
+  const ease = animate ? 0.18 : 1
+  pose.current = {
+    yaw: pose.current.yaw + (target.yaw - pose.current.yaw) * ease,
+    pitch: pose.current.pitch + (target.pitch - pose.current.pitch) * ease,
+  }
+  const { yaw, pitch } = pose.current
+  const lum = useMemo(() => renderMark(cols, rows, { yaw, pitch }), [cols, rows, yaw, pitch])
+
+  const grays = useMemo(
     () =>
-      Array.from({ length: BUCKETS }, (_, i) => {
-        const k = i / (BUCKETS - 1)
-        return k < 0.5
-          ? mix(theme.subtle, theme.accent, k * 2)
-          : mix(theme.accent, theme.accentAlt, (k - 0.5) * 2)
-      }),
+      Array.from({ length: LEVELS }, (_, i) => mix(theme.subtle, theme.fg, Math.pow(i / (LEVELS - 1), 0.8))),
     [theme],
   )
-
-  const local = (e: MouseEvent): Point | undefined => {
-    const box = ref.current
-    if (!box) return undefined
-    const x = (e.x - box.x) / Math.max(1, cols - 1)
-    const y = (e.y - box.y) / Math.max(1, rows - 1)
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : undefined
-  }
-
-  const field = computeField({ cols, rows, t, attractor, ripples })
 
   return (
     <box
@@ -135,20 +194,21 @@ export function SyncField({ cols, rows, animate, energetic = false }: SyncFieldP
       width={cols}
       height={rows}
       flexShrink={0}
-      onMouseMove={(e) => setAttractor(local(e))}
-      onMouseOut={() => setAttractor(undefined)}
-      onMouseDown={(e) => {
-        const p = local(e)
-        // Faded ripples are dropped here; computeField already ignores them once they decay.
-        if (p) setRipples((rs) => [...rs.filter((r) => t - r.t0 < 1.6).slice(-3), { ...p, t0: t }])
+      onMouseDown={(e) => (dragFrom.current = e.x)}
+      onMouseDrag={(e) => {
+        if (dragFrom.current === null) return
+        const from = dragFrom.current
+        setSpin((s) => s + (e.x - from) * 0.12)
+        dragFrom.current = e.x
       }}
+      onMouseUp={() => (dragFrom.current = null)}
     >
-      {field.map((row, r) => {
-        // Group runs of the same color into one span: ~10x fewer nodes than one span per cell.
+      {lum.map((row, r) => {
+        // Runs of equal gray share a span, keeping a frame to a few dozen nodes.
         const runs: { color: string; text: string }[] = []
         for (const v of row) {
           const ch = RAMP[Math.min(RAMP.length - 1, Math.floor(v * RAMP.length))]!
-          const color = palette[Math.min(BUCKETS - 1, Math.floor(v * BUCKETS))]!
+          const color = grays[Math.min(LEVELS - 1, Math.floor(v * LEVELS))]!
           const last = runs[runs.length - 1]
           if (last && last.color === color) last.text += ch
           else runs.push({ color, text: ch })

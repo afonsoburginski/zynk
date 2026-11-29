@@ -3,8 +3,8 @@ import { useMemo } from "react"
 import { InlineMark, TAGLINE, pickTip } from "../../design-system/brand"
 import { SyncField } from "../../design-system/sync-field"
 
-const FIELD_COLS = 30
-const FIELD_ROWS = 9
+const FIELD_COLS = 34
+const FIELD_ROWS = 11
 import { truncate } from "../../design-system/components/primitives"
 import type { SessionInfo } from "../../runtime/contracts/events"
 import type { SessionSummary } from "../../runtime/contracts/runtime"

@@ -1,30 +1,33 @@
 import { describe, expect, test } from "bun:test"
-import { RAMP, computeField } from "../../src/design-system/sync-field"
+import { RAMP, renderMark } from "../../src/design-system/sync-field"
 
-describe("computeField", () => {
-  const field = computeField({ cols: 30, rows: 9, t: 1.7, ripples: [] })
-  const avg = (cells: number[]) => cells.reduce((a, b) => a + b, 0) / cells.length
+describe("renderMark", () => {
+  const frame = renderMark(36, 13, { yaw: 0.4, pitch: -0.15 })
+  const lit = (f: number[][]) => f.flat().filter((v) => v > 0).length
 
   test("returns a bounded grid of the requested size", () => {
-    expect(field).toHaveLength(9)
-    expect(field.every((r) => r.length === 30 && r.every((v) => v >= 0 && v <= 1))).toBe(true)
+    expect(frame).toHaveLength(13)
+    expect(frame.every((r) => r.length === 36 && r.every((v) => v >= 0 && v <= 1))).toBe(true)
   })
 
-  test("the Z strokes are brighter than the empty corners", () => {
-    const topBar = field[1]!.slice(6, 24)
-    const emptyCorner = [field[3]![2]!, field[4]![1]!, field[5]![28]!, field[4]![27]!]
-    expect(avg(topBar)).toBeGreaterThan(avg(emptyCorner) + 0.3)
+  test("the mark fills the centre and leaves the corners empty", () => {
+    expect(frame[0]![0]).toBe(0)
+    expect(frame[12]![35]).toBe(0)
+    expect(lit(frame)).toBeGreaterThan(80)
   })
 
-  test("a ripple brightens cells on its ring", () => {
-    const base = computeField({ cols: 30, rows: 9, t: 2, ripples: [] })
-    const rippled = computeField({ cols: 30, rows: 9, t: 2, ripples: [{ x: 0.5, y: 0.5, t0: 1.9 }] })
-    const sum = (f: number[][]) => f.flat().reduce((a, b) => a + b, 0)
-    expect(sum(rippled)).toBeGreaterThan(sum(base))
+  test("shading varies across the surface (lit faces vs grazing faces)", () => {
+    const values = frame.flat().filter((v) => v > 0)
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(0.3)
   })
 
-  test("ramp runs from blank to the brand letters", () => {
+  test("rotation changes the projection", () => {
+    const turned = renderMark(36, 13, { yaw: 1.1, pitch: -0.15 })
+    expect(lit(turned)).not.toBe(lit(frame))
+  })
+
+  test("ramp runs from blank to dense glyphs", () => {
     expect(RAMP[0]).toBe(" ")
-    expect(RAMP).toContain("ZYNK")
+    expect(RAMP.at(-1)).toBe("#")
   })
 })

@@ -20,6 +20,37 @@ export const USED_METHODS = [
   "slash.exec",
 ] as const
 
+/**
+ * Methods behind the Hermes client commands (/model, /reasoning, /plugins, ...), called with the
+ * same parameters the stock Hermes TUI sends. Kept separate so the contract test covers them too.
+ */
+export const CLIENT_COMMAND_METHODS = [
+  "model.options",
+  "config.get",
+  "config.set",
+  "session.compress",
+  "session.branch",
+  "session.undo",
+  "session.steer",
+  "session.status",
+  "session.usage",
+  "session.title",
+  "session.save",
+  "reload.mcp",
+  "reload.env",
+  "skills.reload",
+  "skills.manage",
+  "prompt.background",
+  "prompt.btw",
+  "plugins.list",
+  "plugins.manage",
+  "toolsets.list",
+  "tools.configure",
+  "subagent.list",
+] as const
+
+export type ClientCommandMethod = (typeof CLIENT_COMMAND_METHODS)[number]
+
 export const USED_EVENTS = [
   "gateway.ready",
   "session.info",

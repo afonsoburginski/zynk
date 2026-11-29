@@ -7,6 +7,7 @@ import type { Logger } from "../infrastructure/logging/logger"
 import { HermesRuntime } from "../runtime/adapters/hermes/adapter"
 import type { AgentRuntime } from "../runtime/contracts/runtime"
 import { App } from "./App"
+import { startLoopMonitor } from "../infrastructure/perf/loop-monitor"
 import { ThemeProvider } from "./theme-context"
 
 export interface StartOptions {
@@ -19,7 +20,14 @@ export interface StartOptions {
 
 export async function startTui(options: StartOptions): Promise<number> {
   const loaded = loadConfig()
-  const renderer = await createCliRenderer({ exitOnCtrlC: false, targetFps: 60, useMouse: true })
+  const renderer = await createCliRenderer({
+    exitOnCtrlC: false,
+    targetFps: 60,
+    useMouse: true,
+    // Button and drag events only: any-motion tracking (DECSET 1003) floods input on every pointer
+    // move, which stutters some terminals (VS Code's included) and blocks text selection.
+    enableMouseMovement: false,
+  })
   let resolveExit: (code: number) => void = () => {}
   const exited = new Promise<number>((resolve) => (resolveExit = resolve))
 
@@ -28,7 +36,10 @@ export async function startTui(options: StartOptions): Promise<number> {
       ? `Hermes: ${options.runtime.installation.root} (python ${options.runtime.installation.python}, via ${options.runtime.installation.source})`
       : `Runtime: ${options.runtime.name}`
 
+  const monitor = startLoopMonitor(options.logger.write)
+
   const exit = async () => {
+    monitor.stop()
     await options.runtime.stop().catch(() => {})
     renderer.destroy()
     resolveExit(0)
@@ -49,6 +60,7 @@ export async function startTui(options: StartOptions): Promise<number> {
           configPath={loaded.path}
           configWarnings={loaded.warnings}
           installInfo={install}
+          loopStats={monitor.stats}
           onExit={() => void exit()}
           onThemeChange={(name) => {
             const next = { ...config, theme: name }
