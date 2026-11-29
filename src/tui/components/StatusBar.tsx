@@ -113,12 +113,14 @@ export function StatusBar({
   const hints: [string, string][] = busy
     ? [
         ["esc", "interrupt"],
+        ["ctrl+w", "workflow"],
         ["enter", "queue follow-up"],
         ["ctrl+o", "tool output"],
       ]
     : [
         ["/", "commands"],
         ["@", "files"],
+        ["ctrl+w", "workflow"],
         ["ctrl+r", "sessions"],
         ["ctrl+k", "palette"],
         ["f1", "help"],

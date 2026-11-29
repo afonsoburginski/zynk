@@ -8,6 +8,7 @@
 | Tab | Accept suggestion |
 | Ctrl+E | Expand collapsed pastes into the input |
 | Esc | Interrupt running turn · close suggestions or overlay · exit tool selection |
+| Ctrl+W | Workflow view: plan, turn timeline, live subagents |
 | Ctrl+K | Command palette |
 | Ctrl+R | Session picker |
 | F1, `/help` | Help |

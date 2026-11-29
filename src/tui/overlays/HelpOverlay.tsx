@@ -10,6 +10,7 @@ export const SHORTCUTS: [string, string][] = [
   ["@", "Reference a file or directory"],
   ["esc", "Interrupt the running turn / close panel"],
   ["ctrl+k", "Command palette"],
+  ["ctrl+w", "Workflow: plan, timeline, subagents"],
   ["ctrl+r", "Resume a session"],
   ["ctrl+o", "Expand or collapse all tool output"],
   ["ctrl+t", "Select tool rows (↑↓ move, enter toggles)"],

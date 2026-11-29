@@ -12,6 +12,7 @@ export type AppCommandId =
   | "doctor"
   | "export"
   | "interrupt"
+  | "workflow"
 
 export interface AppCommand {
   id: AppCommandId
@@ -23,6 +24,12 @@ export interface AppCommand {
 export const APP_COMMANDS: AppCommand[] = [
   { id: "help", name: "help", aliases: ["?"], description: "Show commands and keyboard shortcuts" },
   { id: "new", name: "new", aliases: [], description: "Start a new session" },
+  {
+    id: "workflow",
+    name: "workflow",
+    aliases: ["flow", "wf"],
+    description: "Plan, turn timeline and live subagents (ctrl+w)",
+  },
   { id: "sessions", name: "sessions", aliases: ["resume"], description: "Browse and resume past sessions" },
   { id: "clear", name: "clear", aliases: [], description: "Clear the visible transcript (history is kept)" },
   { id: "theme", name: "theme", aliases: [], description: "Switch color theme" },

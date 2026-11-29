@@ -38,8 +38,10 @@ import {
   type ModelPickerSpec,
 } from "../features/commands/hermes-client"
 import { ModelPicker } from "./overlays/ModelPicker"
+import { WorkflowView } from "./overlays/WorkflowView"
+import type { SubagentNode } from "../features/workflow/timeline"
 
-type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | null
+type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | "workflow" | null
 
 interface PendingRequest {
   request: UserRequest
@@ -207,6 +209,8 @@ export function App(props: AppProps) {
 
   const runAppCommand = async (command: AppCommand, args: string) => {
     switch (command.id) {
+      case "workflow":
+        return setOverlay("workflow")
       case "help":
       case "shortcuts":
         return setOverlay("help")
@@ -328,6 +332,38 @@ export function App(props: AppProps) {
     },
   })
 
+  const loadSubagents = useMemo(() => {
+    if (!(runtime instanceof HermesRuntime)) return undefined
+    return async (): Promise<SubagentNode[]> => {
+      const sid = sessionRef.current
+      if (!sid) return []
+      const r = await runtime.request<{
+        subagents?: {
+          subagent_id: string
+          parent_id?: string | null
+          depth?: number | null
+          goal?: string | null
+          status?: string | null
+          model?: string | null
+          tool_count?: number | null
+          last_tool?: string | null
+          started_at?: number | null
+        }[]
+      }>("subagent.list", { session_id: sid })
+      return (r.subagents ?? []).map((a) => ({
+        id: a.subagent_id,
+        parentId: a.parent_id ?? undefined,
+        depth: a.depth ?? 0,
+        goal: a.goal || a.subagent_id,
+        status: a.status ?? "unknown",
+        model: a.model ?? undefined,
+        toolCount: a.tool_count ?? undefined,
+        lastTool: a.last_tool ?? undefined,
+        startedAt: a.started_at ?? undefined,
+      }))
+    }
+  }, [runtime])
+
   const submitPrompt = async (sid: string, text: string, display?: string) => {
     const busy = state.phase !== "idle"
     dispatch({ type: "user.submit", text: display ?? text, queued: busy })
@@ -360,6 +396,10 @@ export function App(props: AppProps) {
         void interrupt()
       }
       return
+    }
+    if (key.ctrl && key.name === "w") {
+      key.preventDefault()
+      return setOverlay("workflow")
     }
     if (key.ctrl && key.name === "k") {
       key.preventDefault()
@@ -569,6 +609,15 @@ export function App(props: AppProps) {
         />
       ) : null}
       {overlay === "help" ? <HelpOverlay width={width} onClose={() => setOverlay(null)} /> : null}
+      {overlay === "workflow" ? (
+        <WorkflowView
+          state={state}
+          width={width}
+          height={height}
+          loadSubagents={loadSubagents}
+          onClose={() => setOverlay(null)}
+        />
+      ) : null}
       {overlay === "model" && modelPicker ? (
         <ModelPicker
           spec={modelPicker}
