@@ -1,0 +1,190 @@
+/**
+ * Zod schemas for the subset of the Hermes tui_gateway wire Zynk consumes.
+ * Source of truth: `apps/shared/src/gateway-contract.generated.ts` in the Hermes repo;
+ * `tests/contract` checks every name used here against the installed OpenRPC document.
+ * Schemas are permissive (`looseObject`) so additive backend changes never break parsing.
+ */
+import { z } from "zod"
+
+export const USED_METHODS = [
+  "client.capabilities",
+  "session.create",
+  "session.resume",
+  "session.list",
+  "session.close",
+  "session.interrupt",
+  "prompt.submit",
+  "commands.catalog",
+  "complete.slash",
+  "complete.path",
+  "slash.exec",
+] as const
+
+export const USED_EVENTS = [
+  "gateway.ready",
+  "session.info",
+  "session.title",
+  "session.usage",
+  "message.start",
+  "message.delta",
+  "message.complete",
+  "thinking.delta",
+  "reasoning.delta",
+  "tool.start",
+  "tool.generating",
+  "tool.complete",
+  "todo.updated",
+  "status.update",
+  "notification.show",
+  "error",
+  "approval.cancelled",
+  "sessions.changed",
+] as const
+
+export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as const
+
+const optStr = z.string().nullish()
+const optNum = z.number().nullish()
+
+export const UsageWire = z.looseObject({
+  model: optStr,
+  input: optNum,
+  output: optNum,
+  total: optNum,
+  context_used: optNum,
+  context_max: optNum,
+  context_percent: optNum,
+  cost_usd: optNum,
+})
+
+export const SessionInfoWire = z.looseObject({
+  model: optStr,
+  provider: optStr,
+  reasoning_effort: optStr,
+  approval_mode: optStr,
+  cwd: optStr,
+  branch: optStr,
+  yolo: z.boolean().nullish(),
+})
+
+export const TranscriptMessageWire = z.looseObject({
+  role: z.string(),
+  text: optStr,
+  content: z.unknown().optional(),
+  name: optStr,
+})
+
+export const SessionCreateResultWire = z.looseObject({
+  session_id: z.string(),
+  stored_session_id: optStr,
+  messages: z.array(TranscriptMessageWire).default([]),
+  info: SessionInfoWire.default({}),
+})
+
+export const SessionListResultWire = z.looseObject({
+  sessions: z.array(
+    z.looseObject({
+      id: z.string(),
+      title: optStr,
+      preview: optStr,
+      started_at: optNum,
+      message_count: optNum,
+      source: optStr,
+    }),
+  ),
+})
+
+export const PromptSubmitResultWire = z.looseObject({
+  status: z.enum(["streaming", "queued", "steered", "redirected"]).nullish(),
+})
+
+export const InterruptResultWire = z.looseObject({
+  status: z.enum(["interrupted", "not_interrupted"]),
+})
+
+export const CompletionItemsWire = z.looseObject({
+  items: z
+    .array(z.looseObject({ text: z.string(), display: optStr, meta: optStr }))
+    .nullish()
+    .transform((v) => v ?? []),
+})
+
+export const CommandsCatalogWire = z.looseObject({
+  categories: z
+    .array(z.looseObject({ name: z.string(), pairs: z.array(z.array(z.string())).nullish() }))
+    .nullish(),
+  pairs: z.array(z.array(z.string())).nullish(),
+  skills: z.record(z.string(), z.unknown()).nullish(),
+})
+
+export const SlashExecResultWire = z.looseObject({
+  output: optStr,
+  type: z.enum(["exec", "alias", "plugin", "send", "skill", "prefill"]).nullish(),
+  message: optStr,
+  notice: optStr,
+  warning: optStr,
+})
+
+export const EventEnvelopeWire = z.looseObject({
+  type: z.string(),
+  session_id: optStr,
+  payload: z.unknown().optional(),
+})
+
+export const ToolStartWire = z.looseObject({
+  tool_id: z.string(),
+  name: z.string(),
+  context: optStr,
+  preview: optStr,
+  args: z.record(z.string(), z.unknown()).nullish(),
+  labels: z.array(z.looseObject({ text: z.string().optional() })).nullish(),
+})
+
+export const ToolCompleteWire = z.looseObject({
+  tool_id: z.string(),
+  name: z.string(),
+  duration_s: optNum,
+  summary: optStr,
+  result_text: optStr,
+  inline_diff: optStr,
+})
+
+export const MessageCompleteWire = z.looseObject({
+  text: z.unknown().optional(),
+  usage: UsageWire.nullish(),
+  status: z.enum(["complete", "error", "interrupted"]).nullish(),
+  error: optStr,
+  failure_reason: optStr,
+})
+
+export const ApprovalRequestWire = z.looseObject({
+  session_id: z.string(),
+  request_id: z.string(),
+  command: z.string().optional(),
+  description: z.string().optional(),
+  tool_name: optStr,
+  choices: z.array(z.enum(["once", "session", "always", "deny"])).optional(),
+})
+
+export const ClarifyRequestWire = z.looseObject({
+  session_id: z.string(),
+  questions: z.array(
+    z.looseObject({
+      qid: z.string(),
+      question: z.string(),
+      choices: z.array(z.string()).nullish(),
+      multi_select: z.boolean().optional(),
+    }),
+  ),
+})
+
+export const SecretRequestWire = z.looseObject({
+  session_id: z.string(),
+  env_var: z.string(),
+  prompt: z.string(),
+})
+
+export const SudoRequestWire = z.looseObject({
+  session_id: z.string(),
+  command: z.string().optional(),
+})

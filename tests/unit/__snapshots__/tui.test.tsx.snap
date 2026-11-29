@@ -1,0 +1,29 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`TUI empty state shows model, branch and hints 1`] = `
+"                                                                                          
+                                                                                          
+ ╭──────────────────────────────────────────────────────────────────────╮                 
+ │                                                                      │                 
+ │  ▀█ █▄█ █▄ █ █▄▀   agents in sync                                    │                 
+ │  █▄  █  █ ▀█ █ █   vtest · Hermes runtime                            │                 
+ │                                                                      │                 
+ │  model    test-model                                                 │                 
+ │  project  /tmp/project  ⎇ main                                       │                 
+ │  toolkit  2 commands · 0 skills                                      │                 
+ │                                                                      │                 
+ │  tip @ pulls a file or folder into context. Try @src/                │                 
+ │                                                                      │                 
+ ╰──────────────────────────────────────────────────────────────────────╯                 
+                                                                                          
+  Ask anything, or type / for commands and @ to reference files.                          
+                                                                                          
+  ctrl+k commands   ctrl+r sessions   f1 help                                             
+                                                                                          
+                                                                                          
+──────────────────────────────────────────────────────────────────────────────────────────
+ › Message Hermes — / commands, @ files                                                   
+──────────────────────────────────────────────────────────────────────────────────────────
+ ● test-model  ·  /tmp/project  ·  main                                            ctrl+k 
+"
+`;

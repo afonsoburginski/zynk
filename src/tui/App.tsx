@@ -1,0 +1,501 @@
+import type { ScrollBoxRenderable } from "@opentui/core"
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { KeyHints } from "../design-system/components/primitives"
+import { motion } from "../design-system/tokens"
+import { themes } from "../design-system/themes"
+import { buildPalette, resolveSlash, type AppCommand, type PaletteEntry } from "../features/commands/registry"
+import { appendHistory, loadHistory } from "../features/composer/history"
+import { conversationReducer, initialConversation } from "../features/conversation/store"
+import { transcriptToMarkdown } from "../features/conversation/export"
+import type { ZynkConfig } from "../infrastructure/configuration/config"
+import type { Logger } from "../infrastructure/logging/logger"
+import type { RuntimeEvent, UserRequest, UserResponse } from "../runtime/contracts/events"
+import type { AgentRuntime, RuntimeCapabilities, SessionSummary } from "../runtime/contracts/runtime"
+import { Composer } from "./components/Composer"
+import { ActivityLine, StatusBar } from "./components/StatusBar"
+import { Transcript } from "./components/Transcript"
+import { Welcome } from "./components/Welcome"
+import { InlineMark } from "../design-system/brand"
+import { HelpOverlay } from "./overlays/HelpOverlay"
+import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
+import { PermissionDialog } from "./overlays/PermissionDialog"
+import { useTheme } from "./theme-context"
+
+type Overlay = "palette" | "sessions" | "theme" | "help" | null
+
+interface PendingRequest {
+  request: UserRequest
+  resolve: (response: UserResponse) => void
+}
+
+export interface AppProps {
+  runtime: AgentRuntime
+  cwd: string
+  resume?: string
+  logger: Logger
+  version: string
+  config: ZynkConfig
+  configPath: string
+  configWarnings: string[]
+  onThemeChange: (name: string) => void
+  onExit: () => void
+  installInfo: string
+  /** Fixes the welcome tip; tests pass a constant so frames are deterministic. */
+  tipSeed?: number
+}
+
+function relativeTime(epochSeconds?: number): string {
+  if (!epochSeconds) return ""
+  const diff = Date.now() / 1000 - epochSeconds
+  if (diff < 60) return "just now"
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
+  return `${Math.floor(diff / 86400)}d ago`
+}
+
+export function App(props: AppProps) {
+  const { runtime } = props
+  const { theme } = useTheme()
+  const renderer = useRenderer()
+  const { width, height } = useTerminalDimensions()
+  const [state, dispatch] = useReducer(conversationReducer, initialConversation)
+  const [connection, setConnection] = useState<"connecting" | "ready" | "offline">("connecting")
+  const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(null)
+  const [palette, setPalette] = useState<PaletteEntry[]>(buildPalette([]))
+  const [recent, setRecent] = useState<SessionSummary[] | null>(null)
+  const [overlay, setOverlay] = useState<Overlay>(null)
+  const [requests, setRequests] = useState<PendingRequest[]>([])
+  const [sessions, setSessions] = useState<SessionSummary[] | null>(null)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [toolCursor, setToolCursor] = useState<string | undefined>(undefined)
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | undefined>()
+  const [fatal, setFatal] = useState<string | null>(null)
+  const history = useMemo(() => loadHistory(), [])
+  const scrollRef = useRef<ScrollBoxRenderable>(null)
+  const sessionRef = useRef<string | undefined>(undefined)
+  const lastCtrlC = useRef(0)
+
+  // Stream batching: runtime events are queued and flushed together, one render per frame budget.
+  const queue = useRef<RuntimeEvent[]>([])
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const enqueue = useCallback((event: RuntimeEvent) => {
+    queue.current.push(event)
+    if (flushTimer.current) return
+    flushTimer.current = setTimeout(() => {
+      flushTimer.current = null
+      const batch = queue.current
+      queue.current = []
+      for (const e of batch) dispatch({ type: "runtime", event: e })
+    }, motion.streamFlushMs)
+  }, [])
+
+  const notice = useCallback(
+    (level: "info" | "warn" | "error" | "success", text: string) => dispatch({ type: "notice", level, text }),
+    [],
+  )
+
+  const loadSession = useCallback(
+    async (id?: string) => {
+      const handle = id
+        ? await runtime.resumeSession(id, { cols: width })
+        : await runtime.createSession({ cwd: props.cwd, cols: width })
+      sessionRef.current = handle.id
+      dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
+      setExpanded(new Set())
+      runtime
+        .listCommands(handle.id)
+        .then((cmds) => setPalette(buildPalette(cmds)))
+        .catch((e) => props.logger.write(`[commands] ${String(e)}`))
+      return handle
+    },
+    [runtime, props.cwd, width],
+  )
+
+  useEffect(() => {
+    const offEvent = runtime.onEvent(enqueue)
+    const offExit = runtime.onExit((reason) => {
+      setConnection("offline")
+      setFatal(reason)
+    })
+    runtime.onRequest(
+      (request) => new Promise<UserResponse>((resolve) => setRequests((rs) => [...rs, { request, resolve }])),
+    )
+    let cancelled = false
+    ;(async () => {
+      try {
+        const caps = await runtime.start()
+        if (cancelled) return
+        setCapabilities(caps)
+        setConnection("ready")
+        const handle = await loadSession(props.resume)
+        runtime
+          .listSessions(6)
+          .then((all) => setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id)))
+          .catch(() => setRecent([]))
+        for (const w of props.configWarnings) notice("warn", w)
+      } catch (error) {
+        setConnection("offline")
+        setFatal(error instanceof Error ? error.message : String(error))
+      }
+    })()
+    return () => {
+      cancelled = true
+      offEvent()
+      offExit()
+    }
+  }, [])
+
+  const respond = (response: UserResponse) => {
+    setRequests(([head, ...rest]) => {
+      head?.resolve(response)
+      return rest
+    })
+  }
+
+  const interrupt = useCallback(async () => {
+    const sid = sessionRef.current
+    if (!sid || state.phase === "idle") return
+    try {
+      await runtime.interrupt(sid)
+    } catch (error) {
+      notice("error", `Interrupt failed: ${String(error)}`)
+    }
+  }, [runtime, state.phase])
+
+  const openSessions = useCallback(() => {
+    setSessions(null)
+    setOverlay("sessions")
+    runtime
+      .listSessions(100)
+      .then(setSessions)
+      .catch((e) => {
+        setSessions([])
+        notice("error", `Could not list sessions: ${String(e)}`)
+      })
+  }, [runtime])
+
+  const runAppCommand = async (command: AppCommand, args: string) => {
+    switch (command.id) {
+      case "help":
+      case "shortcuts":
+        return setOverlay("help")
+      case "new":
+        await loadSession()
+        return notice("info", "New session started.")
+      case "sessions":
+        if (args) return void (await loadSession(args).catch((e) => notice("error", String(e))))
+        return openSessions()
+      case "clear":
+        return dispatch({ type: "clear" })
+      case "theme":
+        if (args && themes[args]) return props.onThemeChange(args)
+        return setOverlay("theme")
+      case "export": {
+        const file = join(props.cwd, `zynk-transcript-${new Date().toISOString().replace(/[:.]/g, "-")}.md`)
+        writeFileSync(file, transcriptToMarkdown(state))
+        return notice("success", `Transcript exported to ${file}`)
+      }
+      case "doctor": {
+        const caps = capabilities
+        const lines = [
+          `Zynk ${props.version}`,
+          props.installInfo,
+          `Config: ${props.configPath}`,
+          `Log: ${props.logger.path}`,
+          `Connection: ${connection}`,
+          caps
+            ? `Capabilities: sessions=${caps.sessions} interrupt=${caps.interrupt} slash=${caps.slashCommands} paths=${caps.pathCompletion} subagents=${caps.subagents}`
+            : "Capabilities: unknown",
+          caps
+            ? `Gateway methods declared: ${caps.methods.size} · server requests: ${[...caps.serverRequests].join(", ")}`
+            : "",
+        ].filter(Boolean)
+        return dispatch({ type: "command.output", command: "/doctor", output: lines.join("\n") })
+      }
+      case "about":
+        return dispatch({
+          type: "command.output",
+          command: "/about",
+          output: `Zynk ${props.version} — an agentic terminal for Hermes Agent, rendered with OpenTUI.`,
+        })
+      case "interrupt":
+        return interrupt()
+      case "quit":
+        return props.onExit()
+    }
+  }
+
+  const submit = async (text: string) => {
+    const sid = sessionRef.current
+    if (text.startsWith("/")) {
+      const resolved = resolveSlash(text)
+      if (resolved.scope === "app") return runAppCommand(resolved.command, resolved.args)
+      if (!sid) return notice("warn", "No active session yet.")
+      try {
+        const result = await runtime.runCommand(sid, resolved.line)
+        if (result.submit) return submitPrompt(sid, result.submit, resolved.line)
+        if (result.prefill) return setPrefill({ text: result.prefill, nonce: Date.now() })
+        if (result.output) dispatch({ type: "command.output", command: resolved.line, output: result.output })
+        if (result.notice) notice("info", result.notice)
+        if (!result.output && !result.notice) notice("info", `${resolved.line} done.`)
+      } catch (error) {
+        notice("error", `${resolved.line}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
+    if (!sid) return notice("warn", "Still connecting to Hermes…")
+    return submitPrompt(sid, text)
+  }
+
+  const submitPrompt = async (sid: string, text: string, display?: string) => {
+    const busy = state.phase !== "idle"
+    dispatch({ type: "user.submit", text: display ?? text, queued: busy })
+    try {
+      const outcome = await runtime.submit(sid, text)
+      if (outcome === "steered") notice("info", "Message delivered to the running turn.")
+    } catch (error) {
+      dispatch({ type: "submit.failed", message: error instanceof Error ? error.message : String(error) })
+      setPrefill({ text, nonce: Date.now() })
+    }
+  }
+
+  const tools = state.items.filter((i) => i.kind === "tool")
+
+  useKeyboard((key) => {
+    if (key.ctrl && key.name === "c") {
+      key.preventDefault()
+      const now = Date.now()
+      if (now - lastCtrlC.current < 1500) return props.onExit()
+      lastCtrlC.current = now
+      if (state.phase !== "idle") void interrupt()
+      else notice("info", "Press ctrl+c again to quit.")
+      return
+    }
+    if (overlay || requests.length > 0) return
+    if (key.name === "escape") {
+      if (toolCursor) return setToolCursor(undefined)
+      if (state.phase !== "idle") {
+        key.preventDefault()
+        void interrupt()
+      }
+      return
+    }
+    if (key.ctrl && key.name === "k") {
+      key.preventDefault()
+      return setOverlay("palette")
+    }
+    if (key.ctrl && key.name === "r") {
+      key.preventDefault()
+      return openSessions()
+    }
+    if (key.name === "f1") return setOverlay("help")
+    if (key.ctrl && key.name === "o") {
+      key.preventDefault()
+      const all = tools.every((t) => expanded.has(t.id))
+      return setExpanded(all ? new Set() : new Set(tools.map((t) => t.id)))
+    }
+    if (key.ctrl && key.name === "t") {
+      key.preventDefault()
+      return setToolCursor(toolCursor ? undefined : tools[tools.length - 1]?.id)
+    }
+    if (toolCursor) {
+      const idx = tools.findIndex((t) => t.id === toolCursor)
+      if (key.name === "up") {
+        key.preventDefault()
+        return setToolCursor(tools[Math.max(0, idx - 1)]?.id)
+      }
+      if (key.name === "down") {
+        key.preventDefault()
+        return setToolCursor(tools[Math.min(tools.length - 1, idx + 1)]?.id)
+      }
+      if (key.name === "return" || key.name === "space") {
+        key.preventDefault()
+        return setExpanded((s) => {
+          const next = new Set(s)
+          next.has(toolCursor) ? next.delete(toolCursor) : next.add(toolCursor)
+          return next
+        })
+      }
+    }
+    const box = scrollRef.current
+    if (box && key.name === "pageup") return box.scrollBy(-Math.max(1, height - 8))
+    if (box && key.name === "pagedown") return box.scrollBy(Math.max(1, height - 8))
+    if (box && key.ctrl && key.name === "end") return box.scrollTo(box.scrollHeight)
+    if (box && key.ctrl && key.name === "home") return box.scrollTo(0)
+  })
+
+  const paletteItems: ListItem<PaletteEntry>[] = useMemo(
+    () =>
+      palette.map((e) => ({
+        id: `${e.scope}:${e.name}`,
+        label: `/${e.name}`,
+        detail: e.description,
+        hint: e.scope === "app" ? "zynk" : e.skill ? "skill" : "hermes",
+        value: e,
+      })),
+    [palette],
+  )
+
+  const sessionItems: ListItem<string>[] = useMemo(
+    () =>
+      (sessions ?? []).map((s) => ({
+        id: s.id,
+        label: s.title,
+        detail: s.preview,
+        hint: [s.messageCount ? `${s.messageCount} msgs` : "", relativeTime(s.startedAt)]
+          .filter(Boolean)
+          .join(" · "),
+        value: s.id,
+      })),
+    [sessions],
+  )
+
+  const themeItems: ListItem<string>[] = Object.values(themes).map((t) => ({
+    id: t.name,
+    label: t.name,
+    detail: t.appearance,
+    hint: t.name === theme.name ? "current" : "",
+    value: t.name,
+  }))
+
+  const activeRequest = requests[0]?.request
+  const composerFocused = !overlay && !activeRequest && !toolCursor && connection !== "offline"
+
+  const empty = (
+    <box flexDirection="column" paddingLeft={2} paddingTop={1}>
+      <text fg={theme.muted}>
+        {connection === "connecting"
+          ? "Starting the Hermes gateway…"
+          : "Ask anything, or type / for commands and @ to reference files."}
+      </text>
+      {connection === "ready" ? (
+        <box marginTop={1}>
+          <KeyHints
+            hints={[
+              ["ctrl+k", "commands"],
+              ["ctrl+r", "sessions"],
+              ["f1", "help"],
+            ]}
+          />
+        </box>
+      ) : null}
+    </box>
+  )
+
+  return (
+    <box flexDirection="column" width={width} height={height} backgroundColor={theme.bg}>
+      <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
+        <text flexGrow={1}>
+          {state.items.length > 0 ? <InlineMark /> : null}
+          {state.title ? <span fg={theme.subtle}>{`  /  `}</span> : null}
+          {state.title ? <span fg={theme.muted}>{state.title}</span> : null}
+        </text>
+        {toolCursor ? <text fg={theme.accent}>tool select · enter toggle · esc done</text> : null}
+      </box>
+      <Transcript
+        ref={scrollRef}
+        state={state}
+        expanded={expanded}
+        selectedTool={toolCursor}
+        width={width}
+        intro={
+          <Welcome
+            version={props.version}
+            connection={connection}
+            info={state.info}
+            cwd={props.cwd}
+            commandCount={palette.filter((p) => p.scope === "runtime" && !p.skill).length}
+            skillCount={palette.filter((p) => p.scope === "runtime" && p.skill).length}
+            recent={recent}
+            width={width}
+            tipSeed={props.tipSeed}
+          />
+        }
+        empty={empty}
+      />
+      {fatal ? (
+        <box paddingLeft={2} flexShrink={0}>
+          <text fg={theme.error}>{`✗ ${fatal}  ·  see ${props.logger.path}`}</text>
+        </box>
+      ) : null}
+      <ActivityLine state={state} pendingApproval={activeRequest?.kind === "approval"} />
+      {activeRequest ? (
+        <PermissionDialog
+          key={activeRequest.requestId}
+          request={activeRequest}
+          onRespond={respond}
+          width={width}
+        />
+      ) : null}
+      <Composer
+        focused={composerFocused}
+        busy={state.phase !== "idle"}
+        palette={palette}
+        history={history}
+        completePath={(word) =>
+          sessionRef.current ? runtime.completePath(word, sessionRef.current) : Promise.resolve([])
+        }
+        onSubmit={(text) => void submit(text)}
+        onHistoryPush={appendHistory}
+        placeholder={
+          state.phase !== "idle"
+            ? "Queue a follow-up, or esc to interrupt"
+            : "Message Hermes — / commands, @ files"
+        }
+        width={width}
+        prefill={prefill}
+      />
+      <StatusBar state={state} config={props.config} connection={connection} width={width} />
+
+      {overlay === "palette" ? (
+        <ListOverlay
+          title="Commands"
+          items={paletteItems}
+          width={width}
+          height={height}
+          placeholder="Search commands and skills"
+          onClose={() => setOverlay(null)}
+          onSelect={(item) => {
+            setOverlay(null)
+            const e = item.value
+            if (e.scope === "app") void runAppCommand(e.command, "")
+            else setPrefill({ text: `/${e.name} `, nonce: Date.now() })
+          }}
+        />
+      ) : null}
+      {overlay === "sessions" ? (
+        <ListOverlay
+          title="Resume session"
+          items={sessionItems}
+          loading={sessions === null}
+          width={width}
+          height={height}
+          placeholder="Search sessions"
+          emptyText="No stored sessions"
+          onClose={() => setOverlay(null)}
+          onSelect={(item) => {
+            setOverlay(null)
+            void loadSession(item.value).catch((e) => notice("error", `Resume failed: ${String(e)}`))
+          }}
+        />
+      ) : null}
+      {overlay === "theme" ? (
+        <ListOverlay
+          title="Theme"
+          items={themeItems}
+          width={width}
+          height={height}
+          onClose={() => setOverlay(null)}
+          onSelect={(item) => {
+            setOverlay(null)
+            props.onThemeChange(item.value)
+          }}
+        />
+      ) : null}
+      {overlay === "help" ? <HelpOverlay width={width} onClose={() => setOverlay(null)} /> : null}
+    </box>
+  )
+}

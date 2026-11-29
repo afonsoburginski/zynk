@@ -1,0 +1,61 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { z } from "zod"
+
+export const CONFIG_VERSION = 1
+
+export const ConfigSchema = z.object({
+  version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
+  theme: z.string().default("midnight"),
+  density: z.enum(["compact", "comfortable"]).default("comfortable"),
+  layout: z.enum(["minimal", "focus"]).default("minimal"),
+  transcript: z
+    .object({
+      showReasoning: z.boolean().default(false),
+      expandToolsByDefault: z.boolean().default(false),
+    })
+    .default({ showReasoning: false, expandToolsByDefault: false }),
+  statusBar: z
+    .object({
+      items: z
+        .array(z.enum(["mode", "model", "context", "tokens", "cwd", "branch", "session"]))
+        .default(["model", "context", "cwd", "branch"]),
+    })
+    .default({ items: ["model", "context", "cwd", "branch"] }),
+})
+
+export type ZynkConfig = z.infer<typeof ConfigSchema>
+
+export function configPath(env: Record<string, string | undefined> = process.env): string {
+  const base = env.XDG_CONFIG_HOME || join(homedir(), ".config")
+  return env.ZYNK_CONFIG || join(base, "zynk", "config.json")
+}
+
+export interface LoadedConfig {
+  config: ZynkConfig
+  path: string
+  warnings: string[]
+}
+
+/** Invalid files never crash startup: the defaults load and the problem is reported once. */
+export function loadConfig(path = configPath()): LoadedConfig {
+  if (!existsSync(path)) return { config: ConfigSchema.parse({}), path, warnings: [] }
+  try {
+    const parsed = ConfigSchema.safeParse(JSON.parse(readFileSync(path, "utf8")))
+    if (parsed.success) return { config: parsed.data, path, warnings: [] }
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+    return {
+      config: ConfigSchema.parse({}),
+      path,
+      warnings: [`Invalid config at ${path}: ${issues.join("; ")}`],
+    }
+  } catch (error) {
+    return { config: ConfigSchema.parse({}), path, warnings: [`Could not read ${path}: ${String(error)}`] }
+  }
+}
+
+export function saveConfig(config: ZynkConfig, path = configPath()): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify(ConfigSchema.parse(config), null, 2) + "\n")
+}

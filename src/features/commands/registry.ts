@@ -1,0 +1,129 @@
+import type { CommandEntry } from "../../runtime/contracts/runtime"
+
+export type AppCommandId =
+  | "help"
+  | "new"
+  | "sessions"
+  | "clear"
+  | "quit"
+  | "theme"
+  | "shortcuts"
+  | "about"
+  | "doctor"
+  | "export"
+  | "interrupt"
+
+export interface AppCommand {
+  id: AppCommandId
+  name: string
+  aliases: string[]
+  description: string
+}
+
+export const APP_COMMANDS: AppCommand[] = [
+  { id: "help", name: "help", aliases: ["?"], description: "Show commands and keyboard shortcuts" },
+  { id: "new", name: "new", aliases: [], description: "Start a new session" },
+  { id: "sessions", name: "sessions", aliases: ["resume"], description: "Browse and resume past sessions" },
+  { id: "clear", name: "clear", aliases: [], description: "Clear the visible transcript (history is kept)" },
+  { id: "theme", name: "theme", aliases: [], description: "Switch color theme" },
+  { id: "shortcuts", name: "shortcuts", aliases: ["keys"], description: "Show keyboard shortcuts" },
+  { id: "export", name: "export", aliases: [], description: "Export the transcript as Markdown" },
+  {
+    id: "doctor",
+    name: "doctor",
+    aliases: [],
+    description: "Show runtime, install and capability diagnostics",
+  },
+  { id: "about", name: "about", aliases: [], description: "About Zynk" },
+  { id: "interrupt", name: "stop", aliases: ["cancel"], description: "Interrupt the running turn" },
+  { id: "quit", name: "quit", aliases: ["exit", "q"], description: "Exit Zynk" },
+]
+
+/** Runtime commands that collide with an application command stay reachable under this prefix. */
+export const RUNTIME_PREFIX = "hermes:"
+
+export type PaletteEntry =
+  | { scope: "app"; name: string; description: string; command: AppCommand }
+  | {
+      scope: "runtime"
+      name: string
+      description: string
+      runtimeName: string
+      category: string
+      skill: boolean
+    }
+
+export function buildPalette(runtime: CommandEntry[]): PaletteEntry[] {
+  const reserved = new Set(APP_COMMANDS.flatMap((c) => [c.name, ...c.aliases]))
+  const entries: PaletteEntry[] = APP_COMMANDS.map((command) => ({
+    scope: "app",
+    name: command.name,
+    description: command.description,
+    command,
+  }))
+  for (const cmd of runtime) {
+    const name = reserved.has(cmd.name) ? `${RUNTIME_PREFIX}${cmd.name}` : cmd.name
+    entries.push({
+      scope: "runtime",
+      name,
+      description: cmd.description,
+      runtimeName: cmd.name,
+      category: cmd.category,
+      skill: cmd.source === "skill",
+    })
+  }
+  return entries
+}
+
+export type ResolvedCommand =
+  | { scope: "app"; command: AppCommand; args: string }
+  | { scope: "runtime"; line: string }
+
+/** Resolves a `/name args` line. App commands win; `/hermes:name` forces the runtime. */
+export function resolveSlash(line: string): ResolvedCommand {
+  const trimmed = line.trim().replace(/^\//, "")
+  const [head = "", ...rest] = trimmed.split(/\s+/)
+  const args = rest.join(" ")
+  if (head.startsWith(RUNTIME_PREFIX)) {
+    return { scope: "runtime", line: `/${head.slice(RUNTIME_PREFIX.length)}${args ? ` ${args}` : ""}` }
+  }
+  const command = APP_COMMANDS.find((c) => c.name === head || c.aliases.includes(head))
+  if (command) return { scope: "app", command, args }
+  return { scope: "runtime", line: `/${trimmed}` }
+}
+
+/**
+ * Subsequence fuzzy score: consecutive and word-start matches score higher; null when not a match.
+ */
+export function fuzzyScore(query: string, target: string): number | null {
+  if (!query) return 0
+  const q = query.toLowerCase()
+  const t = target.toLowerCase()
+  if (t.startsWith(q)) return 1000 - t.length
+  let score = 0
+  let ti = 0
+  let streak = 0
+  for (const ch of q) {
+    const found = t.indexOf(ch, ti)
+    if (found < 0) return null
+    streak = found === ti ? streak + 1 : 0
+    const wordStart = found === 0 || /[\s:_\-/.]/.test(t[found - 1] ?? "")
+    score += 10 + streak * 5 + (wordStart ? 15 : 0) - (found - ti)
+    ti = found + 1
+  }
+  return score
+}
+
+export function filterPalette(entries: PaletteEntry[], query: string, limit = 50): PaletteEntry[] {
+  return entries
+    .map((entry) => {
+      const nameScore = fuzzyScore(query, entry.name)
+      const descScore = fuzzyScore(query, entry.description)
+      const score = nameScore ?? (descScore !== null ? descScore - 200 : null)
+      return { entry, score }
+    })
+    .filter((x): x is { entry: PaletteEntry; score: number } => x.score !== null)
+    .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+    .slice(0, limit)
+    .map((x) => x.entry)
+}

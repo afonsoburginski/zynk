@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { buildPalette, filterPalette, fuzzyScore, resolveSlash } from "../../src/features/commands/registry"
+import { HistoryCursor, collapsePaste, expandPastes } from "../../src/features/composer/history"
+import { loadConfig } from "../../src/infrastructure/configuration/config"
+import { redactSecrets, sanitizeTerminalText } from "../../src/infrastructure/security/sanitize"
+import { normalizeHermesEvent } from "../../src/runtime/adapters/hermes/normalize"
+import { locateHermes } from "../../src/runtime/adapters/hermes/locate"
+
+describe("sanitizeTerminalText", () => {
+  test("strips CSI, OSC (title, clipboard) and control characters, keeps text and newlines", () => {
+    const hostile = "ok\u001b[2J\u001b]0;pwned\u0007\u001b]52;c;ZXZpbA==\u0007 line\r\nnext\u0007\u0000"
+    expect(sanitizeTerminalText(hostile)).toBe("ok line\nnext")
+  })
+  test("keeps unicode and tabs", () => {
+    expect(sanitizeTerminalText("日本語\tok ✓")).toBe("日本語\tok ✓")
+  })
+})
+
+describe("redactSecrets", () => {
+  test("redacts common token shapes", () => {
+    const out = redactSecrets(
+      "key sk-abcdefghijklmnopqrstuvwx and ghp_abcdefghijklmnopqrstuvwxyz12 Bearer abc.def.ghijklmnopqrstu",
+    )
+    expect(out).not.toContain("sk-abc")
+    expect(out).not.toContain("ghp_")
+    expect(out).toContain("Bearer [redacted]")
+  })
+})
+
+describe("command registry", () => {
+  const palette = buildPalette([
+    { name: "new", description: "Runtime new", category: "Session", source: "runtime" },
+    { name: "model", description: "Switch model", category: "Session", source: "runtime" },
+  ])
+  test("prefixes runtime commands that collide with app commands", () => {
+    expect(palette.map((p) => p.name)).toContain("hermes:new")
+    expect(palette.map((p) => p.name)).toContain("model")
+  })
+  test("resolves app, alias and forced-runtime commands", () => {
+    expect(resolveSlash("/new")).toMatchObject({ scope: "app" })
+    expect(resolveSlash("/exit")).toMatchObject({ scope: "app", command: { id: "quit" } })
+    expect(resolveSlash("/hermes:new now")).toEqual({ scope: "runtime", line: "/new now" })
+    expect(resolveSlash("/model sonnet")).toEqual({ scope: "runtime", line: "/model sonnet" })
+  })
+  test("fuzzy ranks prefixes first and rejects non-subsequences", () => {
+    expect(fuzzyScore("mo", "model")!).toBeGreaterThan(fuzzyScore("mo", "memo")!)
+    expect(fuzzyScore("xyz", "model")).toBeNull()
+    expect(filterPalette(palette, "mod")[0]?.name).toBe("model")
+  })
+})
+
+describe("composer history and paste", () => {
+  test("history cursor restores the live draft", () => {
+    const h = new HistoryCursor(["one", "two"])
+    expect(h.previous("draft")).toBe("two")
+    expect(h.previous("")).toBe("one")
+    expect(h.previous("")).toBeUndefined()
+    expect(h.next()).toBe("two")
+    expect(h.next()).toBe("draft")
+  })
+  test("large pastes collapse to a token and expand on submit", () => {
+    const store = { placeholders: new Map<string, string>() }
+    const big = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n")
+    const token = collapsePaste(big, store)!
+    expect(token).toContain("40 lines")
+    expect(collapsePaste("short", store)).toBeNull()
+    expect(expandPastes(`see ${token}`, store)).toBe(`see ${big}`)
+  })
+})
+
+describe("config", () => {
+  test("invalid config falls back to defaults with a warning", () => {
+    const dir = mkdtempSync(join(tmpdir(), "zynk-"))
+    const file = join(dir, "config.json")
+    writeFileSync(file, JSON.stringify({ density: "huge" }))
+    const loaded = loadConfig(file)
+    expect(loaded.config.density).toBe("comfortable")
+    expect(loaded.warnings[0]).toContain("density")
+  })
+})
+
+describe("normalizeHermesEvent", () => {
+  test("maps tool events and sanitizes previews", () => {
+    expect(
+      normalizeHermesEvent("tool.start", { tool_id: "a", name: "terminal", preview: "ls\u001b[31m -A" }),
+    ).toMatchObject({ type: "tool.start", toolId: "a", preview: "ls -A" })
+  })
+  test("infers error status from failure fields", () => {
+    expect(normalizeHermesEvent("message.complete", { text: "", error: "boom" })).toMatchObject({
+      status: "error",
+      error: "boom",
+    })
+  })
+  test("unknown events return null rather than a guess", () => {
+    expect(normalizeHermesEvent("hosted.room.whatever", {})).toBeNull()
+  })
+})
+
+describe("locateHermes", () => {
+  test("env overrides win", () => {
+    expect(locateHermes({ HERMES_ROOT: "/r", HERMES_PYTHON: "/p" })).toEqual({
+      root: "/r",
+      python: "/p",
+      source: "env",
+    })
+  })
+})

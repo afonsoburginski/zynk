@@ -1,0 +1,242 @@
+import { decodePasteBytes, type TextareaRenderable } from "@opentui/core"
+import { useKeyboard, usePaste } from "@opentui/react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { filterPalette, type PaletteEntry } from "../../features/commands/registry"
+import { HistoryCursor, collapsePaste, expandPastes, type PasteStore } from "../../features/composer/history"
+import type { Completion } from "../../runtime/contracts/runtime"
+import { glyphs } from "../../design-system/tokens"
+import { truncate } from "../../design-system/components/primitives"
+import { useTheme } from "../theme-context"
+
+type Suggestion = { value: string; label: string; meta: string }
+
+export interface ComposerProps {
+  focused: boolean
+  busy: boolean
+  palette: PaletteEntry[]
+  history: string[]
+  completePath: (word: string) => Promise<Completion[]>
+  onSubmit: (text: string) => void
+  onHistoryPush: (text: string) => void
+  placeholder: string
+  width: number
+  prefill?: { text: string; nonce: number }
+}
+
+const MAX_VISIBLE = 8
+const NEWLINE_BINDINGS = [
+  { name: "return", action: "submit" as const },
+  { name: "kpenter", action: "submit" as const },
+  { name: "return", shift: true, action: "newline" as const },
+  { name: "return", meta: true, action: "newline" as const },
+  { name: "j", ctrl: true, action: "newline" as const },
+]
+
+function currentMention(text: string): string | null {
+  const match = text.match(/(?:^|\s)@([^\s]*)$/)
+  return match ? match[1]! : null
+}
+
+export function Composer(props: ComposerProps) {
+  const { theme } = useTheme()
+  const ref = useRef<TextareaRenderable>(null)
+  const [text, setText] = useState("")
+  const [selected, setSelected] = useState(0)
+  const [pathItems, setPathItems] = useState<Completion[]>([])
+  const [dismissed, setDismissed] = useState(false)
+  const history = useMemo(() => new HistoryCursor([...props.history]), [props.history])
+  const pastes = useRef<PasteStore>({ placeholders: new Map() })
+
+  const slashQuery =
+    text.startsWith("/") && !text.includes("\n") && !/\s/.test(text.trim()) ? text.slice(1) : null
+  const mention = currentMention(text)
+
+  useEffect(() => {
+    if (mention === null) {
+      setPathItems([])
+      return
+    }
+    let live = true
+    const timer = setTimeout(() => {
+      props
+        .completePath(mention)
+        .then((items) => live && setPathItems(items.slice(0, 50)))
+        .catch(() => live && setPathItems([]))
+    }, 80)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [mention])
+
+  useEffect(() => {
+    if (props.prefill && ref.current) {
+      ref.current.setText(props.prefill.text)
+      ref.current.gotoBufferEnd()
+      setText(props.prefill.text)
+    }
+  }, [props.prefill?.nonce])
+
+  const suggestions: Suggestion[] = useMemo(() => {
+    if (dismissed) return []
+    if (slashQuery !== null) {
+      return filterPalette(props.palette, slashQuery, 30).map((e) => ({
+        value: `/${e.name}`,
+        label: `/${e.name}`,
+        meta: e.scope === "runtime" && e.skill ? `skill · ${e.description}` : e.description,
+      }))
+    }
+    if (mention !== null) {
+      return pathItems.map((i) => ({ value: i.text, label: i.display, meta: i.meta ?? "" }))
+    }
+    return []
+  }, [slashQuery, mention, pathItems, props.palette, dismissed])
+
+  useEffect(() => setSelected(0), [suggestions.length, slashQuery, mention])
+
+  const setValue = (value: string) => {
+    ref.current?.setText(value)
+    ref.current?.gotoBufferEnd()
+    setText(value)
+  }
+
+  const accept = (s: Suggestion) => {
+    if (slashQuery !== null) {
+      setValue(`${s.value} `)
+    } else if (mention !== null) {
+      const base = text.slice(0, text.length - mention.length - 1)
+      const value = s.value.startsWith("@") ? s.value : `@${s.value}`
+      setValue(`${base}${value}${value.endsWith("/") ? "" : " "}`)
+    }
+  }
+
+  const submit = () => {
+    const raw = ref.current?.plainText ?? text
+    if (!raw.trim()) return
+    if (suggestions.length > 0 && slashQuery !== null) {
+      const pick = suggestions[selected]
+      // Enter on a partially typed command runs the highlighted match.
+      if (pick && pick.value !== raw.trim()) {
+        props.onSubmit(pick.value)
+        props.onHistoryPush(pick.value)
+        history.push(pick.value)
+        setValue("")
+        return
+      }
+    }
+    const full = expandPastes(raw, pastes.current)
+    pastes.current.placeholders.clear()
+    history.push(raw)
+    props.onHistoryPush(raw)
+    props.onSubmit(full)
+    setValue("")
+    setDismissed(false)
+  }
+
+  usePaste((event) => {
+    if (!props.focused) return
+    const pasted = decodePasteBytes(event.bytes)
+    const token = collapsePaste(pasted, pastes.current)
+    if (token) {
+      event.preventDefault()
+      ref.current?.insertText(token)
+      setText(ref.current?.plainText ?? "")
+    }
+  })
+
+  useKeyboard((key) => {
+    if (!props.focused) return
+    const open = suggestions.length > 0
+    if (open && (key.name === "down" || (key.ctrl && key.name === "n"))) {
+      key.preventDefault()
+      setSelected((s) => (s + 1) % suggestions.length)
+    } else if (open && (key.name === "up" || (key.ctrl && key.name === "p"))) {
+      key.preventDefault()
+      setSelected((s) => (s - 1 + suggestions.length) % suggestions.length)
+    } else if (open && key.name === "tab") {
+      key.preventDefault()
+      const pick = suggestions[selected]
+      if (pick) accept(pick)
+    } else if (open && key.name === "escape") {
+      key.preventDefault()
+      setDismissed(true)
+    } else if (open && mention !== null && key.name === "return" && !key.shift && !key.meta) {
+      key.preventDefault()
+      const pick = suggestions[selected]
+      if (pick) accept(pick)
+    } else if (!open && key.name === "up" && (ref.current?.cursorOffset ?? 0) === 0) {
+      const prev = history.previous(ref.current?.plainText ?? "")
+      if (prev !== undefined) {
+        key.preventDefault()
+        setValue(prev)
+        if (ref.current) ref.current.cursorOffset = 0
+      }
+    } else if (
+      !open &&
+      key.name === "down" &&
+      (ref.current?.cursorOffset ?? 0) >= (ref.current?.plainText.length ?? 0)
+    ) {
+      const next = history.next()
+      if (next !== undefined) {
+        key.preventDefault()
+        setValue(next)
+      }
+    }
+  })
+
+  const lines = Math.min(8, Math.max(1, text.split("\n").length))
+  const start = Math.max(0, Math.min(selected - MAX_VISIBLE + 1, suggestions.length - MAX_VISIBLE))
+  const visible = suggestions.slice(start, start + MAX_VISIBLE)
+  const labelWidth = Math.min(32, Math.max(8, ...visible.map((s) => s.label.length)) + 2)
+
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      {visible.length > 0 ? (
+        <box flexDirection="column" paddingLeft={2} paddingBottom={0}>
+          {visible.map((s, i) => {
+            const active = start + i === selected
+            return (
+              <box
+                key={s.value + i}
+                flexDirection="row"
+                backgroundColor={active ? theme.selection : undefined}
+              >
+                <text width={labelWidth} fg={active ? theme.fg : theme.muted}>
+                  {truncate(s.label, labelWidth - 1)}
+                </text>
+                <text fg={theme.subtle}>{truncate(s.meta, Math.max(10, props.width - labelWidth - 6))}</text>
+              </box>
+            )
+          })}
+        </box>
+      ) : null}
+      <box
+        flexDirection="row"
+        border={["top", "bottom"]}
+        borderColor={props.focused ? theme.borderStrong : theme.border}
+        paddingLeft={1}
+        paddingRight={1}
+      >
+        <text fg={props.busy ? theme.subtle : theme.accent}>{glyphs.prompt} </text>
+        <textarea
+          ref={ref}
+          focused={props.focused}
+          flexGrow={1}
+          height={lines}
+          placeholder={props.placeholder}
+          placeholderColor={theme.subtle}
+          textColor={theme.fg}
+          focusedTextColor={theme.fg}
+          backgroundColor={theme.bg}
+          focusedBackgroundColor={theme.bg}
+          keyBindings={NEWLINE_BINDINGS}
+          onSubmit={submit}
+          onContentChange={() => {
+            setText(ref.current?.plainText ?? "")
+            setDismissed(false)
+          }}
+        />
+      </box>
+    </box>
+  )
+}

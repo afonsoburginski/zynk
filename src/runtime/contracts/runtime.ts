@@ -1,0 +1,80 @@
+import type { RuntimeEvent, SessionInfo, UserRequest, UserResponse } from "./events"
+
+export interface RuntimeCapabilities {
+  /** Methods the connected backend declared; the UI hides features whose methods are absent. */
+  methods: ReadonlySet<string>
+  serverRequests: ReadonlySet<string>
+  sessions: boolean
+  interrupt: boolean
+  slashCommands: boolean
+  pathCompletion: boolean
+  subagents: boolean
+}
+
+export interface TranscriptEntry {
+  role: "user" | "assistant" | "tool" | "system"
+  text: string
+  toolName?: string
+}
+
+export interface SessionHandle {
+  id: string
+  storedId?: string
+  info: SessionInfo
+  history: TranscriptEntry[]
+}
+
+export interface SessionSummary {
+  id: string
+  title: string
+  preview: string
+  startedAt?: number
+  messageCount?: number
+  source?: string
+}
+
+export interface CommandEntry {
+  name: string
+  description: string
+  category: string
+  source: "runtime" | "skill"
+}
+
+export interface Completion {
+  text: string
+  display: string
+  meta?: string
+}
+
+export type SubmitOutcome = "streaming" | "queued" | "steered" | "redirected"
+
+export interface CommandResult {
+  output?: string
+  /** A prompt the command expanded to; the caller submits it as a normal turn. */
+  submit?: string
+  /** Text the command wants placed in the composer. */
+  prefill?: string
+  notice?: string
+}
+
+export interface AgentRuntime {
+  readonly name: string
+  start(): Promise<RuntimeCapabilities>
+  stop(): Promise<void>
+  onEvent(listener: (event: RuntimeEvent) => void): () => void
+  onRequest(handler: (request: UserRequest) => Promise<UserResponse>): void
+  onExit(listener: (reason: string) => void): () => void
+
+  createSession(options: { cwd: string; cols?: number; model?: string }): Promise<SessionHandle>
+  resumeSession(id: string, options?: { cols?: number }): Promise<SessionHandle>
+  listSessions(limit?: number): Promise<SessionSummary[]>
+  closeSession(id: string): Promise<void>
+
+  submit(sessionId: string, text: string): Promise<SubmitOutcome>
+  interrupt(sessionId: string): Promise<boolean>
+
+  listCommands(sessionId?: string): Promise<CommandEntry[]>
+  completeSlash(text: string, sessionId?: string): Promise<Completion[]>
+  completePath(word: string, sessionId?: string): Promise<Completion[]>
+  runCommand(sessionId: string, command: string): Promise<CommandResult>
+}
