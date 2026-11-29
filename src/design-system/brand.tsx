@@ -1,8 +1,4 @@
-import { useEffect, useState } from "react"
 import { useTheme } from "../tui/theme-context"
-
-/** "zynk" in a two-row block face. Kept as data so it can be colored per column. */
-export const WORDMARK = ["▀█ █▄█ █▄ █ █▄▀", "█▄  █  █ ▀█ █ █"] as const
 
 export const TAGLINE = "agents in sync"
 
@@ -19,52 +15,6 @@ export function mix(a: string, b: string, t: number): string {
   const ca = hexToRgb(a)
   const cb = hexToRgb(b)
   return rgbToHex([0, 1, 2].map((i) => ca[i]! + (cb[i]! - ca[i]!) * t) as [number, number, number])
-}
-
-/**
- * Color at position `x` (0..1) of a two-stop gradient that can travel: `phase` shifts it and the
- * cosine makes it loop seamlessly, so the motion reads as a wave rather than a sweep with a seam.
- */
-export function waveColor(from: string, to: string, x: number, phase: number): string {
-  const t = (1 - Math.cos((x + phase) * Math.PI * 2)) / 2
-  return mix(from, to, t)
-}
-
-/**
- * The sync wave: while `active` (connecting, or a turn is starting) the gradient flows through the
- * wordmark; when idle it rests on a static blue→teal gradient.
- */
-export function Wordmark({ active = false }: { active?: boolean }) {
-  const { theme } = useTheme()
-  const [phase, setPhase] = useState(0)
-  useEffect(() => {
-    if (!active) {
-      setPhase(0)
-      return
-    }
-    const id = setInterval(() => setPhase((p) => (p + 0.04) % 1), 60)
-    return () => clearInterval(id)
-  }, [active])
-  const width = WORDMARK[0].length
-  return (
-    <box flexDirection="column" flexShrink={0}>
-      {WORDMARK.map((row, r) => (
-        <text key={r}>
-          {[...row].map((ch, i) => {
-            const x = i / (width - 1)
-            const color = active
-              ? waveColor(theme.accent, theme.accentAlt, x * 0.5, phase)
-              : mix(theme.accent, theme.accentAlt, x)
-            return (
-              <span key={i} fg={color}>
-                {ch}
-              </span>
-            )
-          })}
-        </text>
-      ))}
-    </box>
-  )
 }
 
 /** Small inline mark for the persistent header: the name with the same resting gradient. */

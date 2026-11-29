@@ -10,6 +10,8 @@ export const ConfigSchema = z.object({
   theme: z.string().default("midnight"),
   density: z.enum(["compact", "comfortable"]).default("comfortable"),
   layout: z.enum(["minimal", "focus"]).default("minimal"),
+  /** `reduced` freezes decorative animation (the welcome field); spinners still show activity. */
+  motion: z.enum(["full", "reduced"]).default("full"),
   transcript: z
     .object({
       showReasoning: z.boolean().default(false),

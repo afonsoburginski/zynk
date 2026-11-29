@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Interactive sync field replaces the static wordmark: a "Z" emerging from interfering density waves, following the pointer and rippling on click; `motion: "reduced"` freezes it.
 - Renamed the project from Kestrel to Zynk: package and binary `zynk`, config in `~/.config/zynk/`, state and logs in `~/.local/state/zynk/`, environment variables `ZYNK_*` (formerly `KESTREL_*`), Hermes session source `zynk`.
 - Welcome card with the gradient wordmark and sync-wave animation while Hermes connects, live model/project/toolkit rows, recent sessions and rotating tips. Gradient mark in the header.
 - Gateway now starts in the same environment `hermes --tui` builds (profile home, terminal-config bridge, install Python path) through a bootstrap shim, with a direct-spawn fallback reported by `/doctor`. Config parity verified: toolsets, MCP servers, skills, model and reasoning effort.

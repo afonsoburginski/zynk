@@ -10,11 +10,10 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 ## Themes (`src/design-system/themes.ts`)
 `midnight` (default, dark), `daylight` (light), `mono`. Accent is blue with a teal secondary.
 
-## Brand (`src/design-system/brand.tsx`)
-- **Wordmark:** "zynk" in a two-row block face, colored per column from `accent` (blue) to `accentAlt` (teal).
-- **Sync wave:** the signature motion. While the Hermes gateway is starting, a cosine-looped gradient travels through the wordmark (60 ms per step); once connected it rests on the static gradient. It is the only decorative animation in the app.
-- **Welcome card:** the first transcript entry, so it scrolls away with the conversation. Shows tagline, version, live model, project and branch, command and skill counts from `commands.catalog`, recent sessions from `session.list` (at 96+ columns), and one rotating tip. Values the runtime has not reported yet say so ("connecting to Hermes…", "loading…") instead of showing placeholders.
-- **Inline mark:** gradient "zynk" in the header once the conversation has started.
+## Brand (`src/design-system/brand.tsx`, `sync-field.tsx`)
+- **Sync field:** the identity. A 30×9 interactive ASCII field where a "Z" emerges from a density ramp (` .·:-=+*nykzZYNK#`) modulated by two interfering circular waves, two agents in sync. Hovering moves the second wave source to the pointer; clicking sends an expanding ripple. It moves faster while Hermes connects or a turn runs, and freezes once the conversation starts or with `"motion": "reduced"`. Colors come from 7 buckets between `subtle`, `accent` and `accentAlt`, and same-color runs share one span, so a frame costs about 30 nodes. `computeField` is pure and unit-tested.
+- **Welcome card:** the first transcript entry, so it scrolls away with the conversation. Shows the field, the gradient name and tagline, version, live model, project and branch, command and skill counts from `commands.catalog`, recent sessions from `session.list` (at 124+ columns), and one tip. Values the runtime has not reported yet say so ("connecting to Hermes…", "loading…") instead of showing placeholders. Below 26 rows it drops the field, the tip and padding.
+- **Inline mark:** gradient "zynk" in the card and, once the conversation has started, in the header.
 
 ## Primitives (`src/design-system/components/primitives.tsx`)
 `Spinner`, `StateGlyph`, `KeyHint`, `KeyHints`, `Divider`, `Badge`, plus `formatDuration`, `formatTokens`, `truncate`.

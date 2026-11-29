@@ -1,6 +1,10 @@
 import { homedir } from "node:os"
 import { useMemo } from "react"
-import { TAGLINE, Wordmark, pickTip } from "../../design-system/brand"
+import { InlineMark, TAGLINE, pickTip } from "../../design-system/brand"
+import { SyncField } from "../../design-system/sync-field"
+
+const FIELD_COLS = 30
+const FIELD_ROWS = 9
 import { truncate } from "../../design-system/components/primitives"
 import type { SessionInfo } from "../../runtime/contracts/events"
 import type { SessionSummary } from "../../runtime/contracts/runtime"
@@ -16,6 +20,9 @@ export interface WelcomeProps {
   recent: SessionSummary[] | null
   width: number
   height: number
+  /** Animate the field; Zynk stops it once the conversation starts or with reduced motion. */
+  animate: boolean
+  busy: boolean
   tipSeed?: number
 }
 
@@ -47,13 +54,18 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  */
 export function Welcome(props: WelcomeProps) {
   const { theme } = useTheme()
-  const tip = useMemo(() => pickTip(props.tipSeed), [props.tipSeed])
-  const wide = props.width >= 96 && props.height >= 26
-  const cardWidth = props.width - 2
-  const leftWidth = wide ? Math.min(64, Math.floor(cardWidth * 0.55)) : cardWidth - 6
-  const pending = props.connection === "connecting"
   // Short terminals keep the transcript usable: drop padding, the tip and the recent column.
   const compact = props.height < 26
+  const tip = useMemo(() => pickTip(props.tipSeed), [props.tipSeed])
+  const showField = props.width >= 76 && !compact
+  const wide = props.width >= 124 && props.height >= 26
+  const cardWidth = props.width - 2
+  const recentWidth = wide ? Math.min(44, Math.floor(cardWidth * 0.3)) : 0
+  const leftWidth = Math.max(
+    24,
+    cardWidth - 6 - (showField ? FIELD_COLS + 3 : 0) - (wide ? recentWidth + 3 : 0),
+  )
+  const pending = props.connection === "connecting"
   const model = props.info.model
     ? `${props.info.model}${props.info.provider ? ` · ${props.info.provider}` : ""}`
     : pending
@@ -75,17 +87,23 @@ export function Welcome(props: WelcomeProps) {
       paddingBottom={compact ? 0 : 1}
     >
       <box flexDirection="row" gap={3}>
+        {showField ? (
+          <SyncField
+            cols={FIELD_COLS}
+            rows={FIELD_ROWS}
+            animate={props.animate}
+            energetic={pending || props.busy}
+          />
+        ) : null}
         <box flexDirection="column" width={leftWidth}>
-          <box flexDirection="row" gap={3}>
-            <Wordmark active={pending} />
-            <box flexDirection="column">
-              <text fg={theme.fg}>{TAGLINE}</text>
-              <text fg={theme.subtle}>
-                v{props.version} · Hermes runtime
-                {props.connection === "offline" ? <span fg={theme.error}> · offline</span> : null}
-              </text>
-            </box>
-          </box>
+          <text>
+            <InlineMark />
+            <span fg={theme.fg}>{`  ${TAGLINE}`}</span>
+          </text>
+          <text fg={theme.subtle}>
+            v{props.version} · Hermes runtime
+            {props.connection === "offline" ? <span fg={theme.error}> · offline</span> : null}
+          </text>
           <box flexDirection="column" marginTop={compact ? 0 : 1}>
             <Row label="model">
               <span fg={pending ? theme.subtle : theme.fg}>{truncate(model, leftWidth - 10)}</span>
@@ -105,6 +123,12 @@ export function Welcome(props: WelcomeProps) {
               {props.info.yolo ? <span fg={theme.warning}> · yolo on</span> : null}
             </Row>
           </box>
+          {compact ? null : (
+            <box flexDirection="column" marginTop={1}>
+              <text fg={theme.accentAlt}>tip</text>
+              <text fg={theme.muted}>{truncate(tip, leftWidth)}</text>
+            </box>
+          )}
         </box>
         {wide ? (
           <box
@@ -123,7 +147,7 @@ export function Welcome(props: WelcomeProps) {
               props.recent.slice(0, 4).map((s) => (
                 <box key={s.id} flexDirection="row">
                   <text flexGrow={1} fg={theme.muted}>
-                    {truncate(s.title, cardWidth - leftWidth - 16)}
+                    {truncate(s.title, recentWidth - 8)}
                   </text>
                   <text fg={theme.subtle}>{relative(s.startedAt)}</text>
                 </box>
@@ -135,12 +159,6 @@ export function Welcome(props: WelcomeProps) {
           </box>
         ) : null}
       </box>
-      {compact ? null : (
-        <box flexDirection="row" marginTop={1}>
-          <text fg={theme.accentAlt}>tip </text>
-          <text fg={theme.muted}>{truncate(tip, cardWidth - 10)}</text>
-        </box>
-      )}
     </box>
   )
 }

@@ -9,6 +9,7 @@
   "theme": "midnight",
   "density": "comfortable",
   "layout": "minimal",
+  "motion": "full",
   "transcript": { "showReasoning": false, "expandToolsByDefault": false },
   "statusBar": { "items": ["model", "context", "cwd", "branch"] }
 }
@@ -17,6 +18,7 @@
 | Key | Values | Notes |
 |---|---|---|
 | `theme` | `midnight`, `daylight`, `mono` | Set live with `/theme` |
+| `motion` | `full`, `reduced` | `reduced` freezes the welcome field |
 | `statusBar.items` | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session` | Order is preserved |
 | `density`, `layout`, `transcript.*` | see schema | Reserved; not applied yet |
 

@@ -398,6 +398,8 @@ export function App(props: AppProps) {
             recent={recent}
             width={width}
             height={height}
+            animate={state.items.length === 0 && props.config.motion !== "reduced"}
+            busy={state.phase !== "idle"}
             tipSeed={props.tipSeed}
           />
         }

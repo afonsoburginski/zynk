@@ -4,8 +4,8 @@ exports[`TUI empty state shows model, branch and hints 1`] = `
 "                                                                                          
                                                                                           
  ╭──────────────────────────────────────────────────────────────────────────────────────╮ 
- │  ▀█ █▄█ █▄ █ █▄▀   agents in sync                                                    │ 
- │  █▄  █  █ ▀█ █ █   vtest · Hermes runtime                                            │ 
+ │  zynk  agents in sync                                                                │ 
+ │  vtest · Hermes runtime                                                              │ 
  │  model    test-model                                                                 │ 
  │  project  /tmp/project  ⎇ main                                                       │ 
  │  toolkit  2 commands · 0 skills                                                      │ 
