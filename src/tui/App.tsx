@@ -39,9 +39,12 @@ import {
 } from "../features/commands/hermes-client"
 import { ModelPicker } from "./overlays/ModelPicker"
 import { WorkflowView } from "./overlays/WorkflowView"
+import { QACenter } from "./overlays/QACenter"
+import { detectGates } from "../features/qa/detect"
+import { fixPrompt, runQa, type QaRun } from "../features/qa/runner"
 import { toEpochSeconds, type SubagentNode } from "../features/workflow/timeline"
 
-type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | "workflow" | null
+type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | "workflow" | "qa" | null
 
 interface PendingRequest {
   request: UserRequest
@@ -88,6 +91,10 @@ export function App(props: AppProps) {
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [picker, setPicker] = useState<PickerSpec | null>(null)
   const [modelPicker, setModelPicker] = useState<ModelPickerSpec | null>(null)
+  const [qaRun, setQaRun] = useState<QaRun | null>(null)
+  const [qaSource, setQaSource] = useState("")
+  const [qaError, setQaError] = useState<string | undefined>(undefined)
+  const qaAbort = useRef<AbortController | null>(null)
   const latest = useRef(state)
   latest.current = state
   const [requests, setRequests] = useState<PendingRequest[]>([])
@@ -211,6 +218,10 @@ export function App(props: AppProps) {
     switch (command.id) {
       case "workflow":
         return setOverlay("workflow")
+      case "qa":
+        setOverlay("qa")
+        if (!qaRun || qaRun.done) startQa()
+        return
       case "help":
       case "shortcuts":
         return setOverlay("help")
@@ -331,6 +342,35 @@ export function App(props: AppProps) {
       dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
     },
   })
+
+  const startQa = () => {
+    let detection
+    try {
+      detection = detectGates(props.cwd)
+    } catch (error) {
+      setQaError(error instanceof Error ? error.message : String(error))
+      return
+    }
+    setQaError(undefined)
+    setQaSource(detection.source)
+    if (!detection.gates.length) {
+      setQaRun(null)
+      return
+    }
+    const controller = new AbortController()
+    qaAbort.current = controller
+    void runQa(props.cwd, detection.gates, setQaRun, { signal: controller.signal }).then((run) => {
+      const ran = run.results.filter((r) => r.status !== "skipped")
+      const failedGates = ran.filter((r) => r.status === "failed").map((r) => r.gate.name)
+      const passedCount = ran.filter((r) => r.status === "passed").length
+      notice(
+        failedGates.length ? "error" : "success",
+        failedGates.length
+          ? `QA: ${failedGates.join(", ")} failed · ${passedCount}/${ran.length} passed · /qa to inspect`
+          : `QA: all ${ran.length} gates passed · evidence in ${run.evidenceDir.replace(props.cwd + "/", "")}`,
+      )
+    })
+  }
 
   const loadSubagents = useMemo(() => {
     if (!(runtime instanceof HermesRuntime)) return undefined
@@ -662,6 +702,23 @@ export function App(props: AppProps) {
         />
       ) : null}
       {overlay === "help" ? <HelpOverlay width={width} onClose={() => setOverlay(null)} /> : null}
+      {overlay === "qa" ? (
+        <QACenter
+          run={qaRun}
+          source={qaSource}
+          error={qaError}
+          width={width}
+          height={height}
+          onRun={startQa}
+          onCancel={() => qaAbort.current?.abort()}
+          onFix={() => {
+            if (!qaRun) return
+            setOverlay(null)
+            void submit(fixPrompt(qaRun))
+          }}
+          onClose={() => setOverlay(null)}
+        />
+      ) : null}
       {overlay === "workflow" ? (
         <WorkflowView
           state={state}

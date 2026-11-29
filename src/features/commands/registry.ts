@@ -13,6 +13,7 @@ export type AppCommandId =
   | "export"
   | "interrupt"
   | "workflow"
+  | "qa"
 
 export interface AppCommand {
   id: AppCommandId
@@ -24,6 +25,12 @@ export interface AppCommand {
 export const APP_COMMANDS: AppCommand[] = [
   { id: "help", name: "help", aliases: ["?"], description: "Show commands and keyboard shortcuts" },
   { id: "new", name: "new", aliases: [], description: "Start a new session" },
+  {
+    id: "qa",
+    name: "qa",
+    aliases: ["verify", "checks"],
+    description: "Run the project's quality gates with live status and evidence",
+  },
   {
     id: "workflow",
     name: "workflow",

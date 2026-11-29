@@ -1,6 +1,8 @@
 # QA Center (specification)
 
-Status: **not implemented.**
+Status: **first version implemented** (`/qa`, aliases `/verify`, `/checks`; `src/features/qa/`, `src/tui/overlays/QACenter.tsx`).
+
+Implemented: gate detection (`.zynk/qa.json`, package.json scripts with bun/pnpm/yarn/npm, Cargo, ruff/pytest), sequential execution with live status and duration, per-gate output tail, full logs as evidence in `.zynk/evidence/<run>/`, pass only on exit 0, optional gates (builds) skipped by default, cancel, rerun, and "fix with agent" which sends failing gates with bounded log excerpts to Hermes. Not yet: browser/visual verification, coverage thresholds, parallel stages, correction-loop limits, parsed reporters (JUnit/ESLint JSON).
 
 ## Model
 A QA pipeline is a workflow (WORKFLOW_ENGINE.md) whose tasks are verification stages with machine-readable results:
