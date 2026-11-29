@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Memory distill hook for Hermes (`integrations/hermes/`): on each session end, an auxiliary model distils durable facts from new user messages in any language, stores them in English in the holographic memory, and filters secrets and personal data. Fixes Hermes' English-only auto-extract leaving memory empty for non-English users.
 - QA Center (`/qa`): detects the project's gates (package.json scripts, Cargo, ruff/pytest, or `.zynk/qa.json`), runs them sequentially with live status, shows each gate's output, stores full logs as evidence under `.zynk/evidence/`, passes only on exit 0, skips heavy builds by default, and hands failures to the agent with `f`.
 - Agent graph in the workflow view: subagent tree with a Gantt track whose bars use reported durations or measured elapsed time for running agents, never a guess; `[`/`]` browses saved runs (`spawn_tree.list`/`load`), where agents saved mid-run show as incomplete and end at the tree's recorded end.
 - Running indicators follow the pattern of polished agent CLIs: braille spinner, a sheen on the activity label that sweeps and rests (4 s cycle), the current phase's timer, the turn timer with output tokens, and a clickable stop.

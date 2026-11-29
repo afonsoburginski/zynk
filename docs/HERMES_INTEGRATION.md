@@ -61,6 +61,35 @@ The stock Hermes TUI handles a set of slash commands itself instead of sending t
 
 Every other Hermes command (skills, quick commands, `/cron`, ...) still goes through `slash.exec`. The methods behind client commands are listed in `CLIENT_COMMAND_METHODS` and checked by the contract test. Not yet covered: `/rollback`, `/browser`, `/voice`, `/image`, `/journey`, `/replay`, `/setup`, and the TUI-only display toggles (`/mouse`, `/density`, `/details`, `/statusbar`, `/focus`, `/skin`, `/indicator`, `/pet`), which configure the stock TUI's renderer rather than the agent.
 
+## Memory and retrieval (RAG)
+What Hermes provides and how Zynk uses it, verified 2026-11-29:
+
+| Source | What it retrieves | State |
+|---|---|---|
+| Holographic memory (`memory.provider: holographic`) | Facts with entity links, trust scores and HRR compositional retrieval; relevant facts are injected into each turn | Working, fed by the distill hook below |
+| `session_search` tool | Past conversations in `state.db` (FTS), summarised by the auxiliary model | Working |
+| MCP servers (e.g. a personal dataset) | Whatever the server indexes | Working when configured in Hermes |
+| Built-in `MEMORY.md` / `USER.md` | Small always-injected notes | Working |
+
+**Memory distill hook** (`integrations/hermes/`): Hermes' built-in auto-extract only matches English phrases ("I prefer", "we decided"), so conversations in other languages never produced facts. The hook runs on `on_session_end`, reads only new user messages of the session from `state.db`, asks the auxiliary task `memory_distill` for durable facts written in English (preferences, decisions, conventions, tools; never secrets, contacts, financial or health data), filters them again locally, and stores them with `MemoryStore.add_fact` (duplicates are ignored). It answers the hook immediately and works in a detached child, keeps a per-session watermark, and logs to `$HERMES_HOME/logs/memory-distill.log`.
+
+Install: `integrations/hermes/install-memory-distill.sh`, then add to the Hermes config:
+
+```yaml
+auxiliary:
+  memory_distill:          # route it explicitly: unrouted auxiliary tasks fall back to the main model
+    provider: cloudflare
+    model: '@cf/qwen/qwen3.8-27b'
+hooks:
+  on_session_end:
+    - command: "~/.hermes/hooks/memory-distill.sh"
+      timeout: 10
+```
+
+Hermes asks for first-use consent of each shell hook; approve it once (interactive `hermes` prompt, or `hermes hooks test on_session_end` with `HERMES_ACCEPT_HOOKS=1`). Until approved, the hook is skipped.
+
+**Fine-tuning:** not available. Hermes generates and compresses trajectories for training but does not train models; deferred.
+
 ## Events consumed
 `session.info`, `session.title`, `session.usage`, `message.start`, `message.delta`, `message.complete`, `thinking.delta`, `reasoning.delta`, `tool.start`, `tool.generating`, `tool.complete`, `todo.updated`, `status.update`, `notification.show`, `error`, `approval.cancelled`, `sessions.changed`. Others are ignored, not guessed.
 

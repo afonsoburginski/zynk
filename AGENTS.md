@@ -18,5 +18,7 @@ Bun + TypeScript (strict) + React on OpenTUI. Hermes Agent is the runtime, reach
 - Approvals fail closed: no handler means deny.
 - Comments explain non-obvious decisions only. Docs, comments and commits in English.
 
+- Always use `bun` (install, run, test, x); never `npm`, `npx`, `yarn` or `pnpm`.
+
 ## Gate
 `bun run typecheck && bun test`. Run `bun run test:integration` when touching the adapter (spends tokens).
