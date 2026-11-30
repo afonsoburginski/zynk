@@ -21,13 +21,16 @@ import {
   type Tone,
 } from "../../features/workflow/inspect"
 import {
+  agentGraph,
   buildRows,
+  turnPipeline,
   firstSelectable,
   stepSelection,
   type Row,
   type StepState,
   type SubagentNode,
 } from "../../features/workflow/timeline"
+import { Graph } from "../components/Graph"
 import { ActionGantt } from "../components/ActionGantt"
 import { AgentGraph } from "../components/AgentGraph"
 import { useTheme } from "../theme-context"
@@ -76,6 +79,15 @@ function StepGlyph({ state }: { state: StepState }) {
   return <span fg={c}>{g}</span>
 }
 
+type View = "gantt" | "graph" | "details"
+const VIEWS: Record<Row["kind"], View[]> = {
+  turn: ["gantt", "graph", "details"],
+  tool: ["gantt", "graph", "details"],
+  agent: ["details", "graph", "gantt"],
+  todo: ["details"],
+  header: ["details"],
+}
+
 const isLive = (status: string) => status === "running" || status === "queued"
 
 /**
@@ -105,7 +117,7 @@ export function WorkflowView({
   const [now, setNow] = useState(Date.now() / 1000)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [selKey, setSelKey] = useState<string | null>(null)
-  const [flip, setFlip] = useState(false)
+  const [pref, setPref] = useState<View | null>(null)
   const [scroll, setScroll] = useState<number | null>(null)
   const [tail, setTail] = useState<AgentTail | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
@@ -170,7 +182,6 @@ export function WorkflowView({
     const row = rows[idx]
     if (!row || row.kind === "header") return
     setSelKey(row.key)
-    setFlip(false)
     setScroll(null)
     setTail(null)
     setArmed(null)
@@ -205,10 +216,11 @@ export function WorkflowView({
   const inner = Math.max(40, width - 8)
   const bodyRows = inspectorHeight - 3
 
-  // Gantt is the natural view for a turn; detail for a tool or agent. `g` flips it.
-  const autoGantt = sel?.kind === "turn" || sel?.kind === "tool"
-  const showGantt =
-    sel && (sel.kind === "turn" || sel.kind === "tool" || sel.kind === "agent") && autoGantt !== flip
+  // Each kind has a natural first view; `g` cycles and the choice sticks while you move around.
+  const views: View[] = VIEWS[sel?.kind ?? "header"]
+  const mode: View = pref && views.includes(pref) ? pref : views[0]!
+  const showGantt = mode === "gantt"
+  const showGraph = mode === "graph"
 
   const detail: Line[] = useMemo(() => {
     if (!sel) return []
@@ -280,7 +292,7 @@ export function WorkflowView({
     }
     if (key.name === "pagedown") return setScroll(Math.min(maxScroll, offset + Math.max(1, bodyRows - 1)))
     if (key.name === "pageup") return setScroll(Math.max(0, offset - Math.max(1, bodyRows - 1)))
-    if (key.sequence === "g") return setFlip((f) => !f)
+    if (key.sequence === "g") return setPref(views[(views.indexOf(mode) + 1) % views.length]!)
     if (
       key.sequence === "x" &&
       selAgentId &&
@@ -493,22 +505,46 @@ export function WorkflowView({
         >
           <box flexDirection="row">
             <text flexGrow={1} fg={theme.fg}>
-              <strong>{showGantt ? "Gantt" : title}</strong>
+              <strong>
+                {showGantt
+                  ? "Gantt"
+                  : showGraph
+                    ? sel?.kind === "agent"
+                      ? "Agent graph"
+                      : "Pipeline"
+                    : title}
+              </strong>
               <span fg={theme.subtle}>
-                {showGantt && turnSel
+                {(showGantt || showGraph) && turnSel
                   ? `  ${truncate(turnSel.prompt.replace(/\s+/g, " "), 50)}`
                   : selTool
                     ? `  ${truncate(selTool.label ?? selTool.preview ?? "", 60)}`
                     : ""}
               </span>
             </text>
-            {detail.length > bodyRows && !showGantt ? (
+            {detail.length > bodyRows && mode === "details" ? (
               <text
                 fg={theme.subtle}
               >{`${offset + 1}–${Math.min(detail.length, offset + bodyRows)} / ${detail.length}  pgup/pgdn`}</text>
             ) : null}
           </box>
-          {showGantt ? (
+          {showGraph ? (
+            sel?.kind === "agent" ? (
+              <Graph
+                {...agentGraph(shownAgents ?? [], now, formatDuration)}
+                width={inner}
+                height={bodyRows - 1}
+                selectedId={sel.node.id}
+              />
+            ) : turnSel ? (
+              <Graph
+                {...turnPipeline(turnSel, now, formatDuration)}
+                width={inner}
+                height={bodyRows - 1}
+                selectedId={selTool?.id ?? `p-${turnSel.id}`}
+              />
+            ) : null
+          ) : showGantt ? (
             sel?.kind === "agent" ? (
               shownAgents && shownAgents.length ? (
                 <AgentGraph nodes={shownAgents} width={inner} now={now} />
@@ -538,7 +574,7 @@ export function WorkflowView({
         <text fg={theme.subtle}>
           {armed
             ? "press x again to interrupt this agent · any other key cancels"
-            : `↑↓ select · ←→ fold · g ${showGantt ? "details" : "gantt"} · pgup/pgdn scroll${selAgentId && sel?.kind === "agent" && isLive(sel.node.status) ? " · x interrupt" : ""} · [ ] runs · esc close`}
+            : `↑↓ select · ←→ fold · g ${views.length > 1 ? views[(views.indexOf(mode) + 1) % views.length] : "-"} · pgup/pgdn scroll${selAgentId && sel?.kind === "agent" && isLive(sel.node.status) ? " · x interrupt" : ""} · [ ] runs · esc close`}
         </text>
       </box>
     </box>

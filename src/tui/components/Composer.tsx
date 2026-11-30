@@ -146,6 +146,27 @@ export function Composer(props: ComposerProps) {
     setDismissed(false)
   }
 
+  // Clicking the transcript or any other focusable box steals focus from the textarea; while the
+  // composer is meant to be focused, take it straight back so typing always lands in the input.
+  const wantFocus = useRef(props.focused)
+  wantFocus.current = props.focused
+  useEffect(() => {
+    const input = ref.current
+    if (!input) return
+    const reclaim = () => {
+      setTimeout(() => {
+        if (wantFocus.current && ref.current && !ref.current.focused) ref.current.focus()
+      }, 0)
+    }
+    input.on("blurred", reclaim)
+    return () => {
+      input.off("blurred", reclaim)
+    }
+  }, [])
+  useEffect(() => {
+    if (props.focused && ref.current && !ref.current.focused) ref.current.focus()
+  }, [props.focused])
+
   usePaste((event) => {
     if (!props.focused) return
     const pasted = decodePasteBytes(event.bytes)

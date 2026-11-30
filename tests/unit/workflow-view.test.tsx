@@ -54,6 +54,16 @@ async function open(keys: (m: any) => Promise<void> | void = () => {}) {
 }
 
 describe("WorkflowView inspector", () => {
+  test("g on a turn shows it as a pipeline graph from prompt through its actions", async () => {
+    const frame = await open(async (s) => {
+      s.mockInput.pressKey("g")
+    })
+    expect(frame).toContain("Pipeline")
+    expect(frame).toContain("╭")
+    expect(frame).toContain("prompt")
+    expect(frame).toContain("terminal bun run")
+  })
+
   test("shows the Gantt for the selected turn with its actions", async () => {
     const frame = await open()
     expect(frame).toContain("Gantt")
@@ -64,6 +74,8 @@ describe("WorkflowView inspector", () => {
   test("selecting a tool shows its input and result; g flips to details", async () => {
     const frame = await open(async (s) => {
       s.mockInput.pressArrow("down")
+      await s.renderOnce()
+      s.mockInput.pressKey("g")
       await s.renderOnce()
       s.mockInput.pressKey("g")
     })

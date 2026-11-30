@@ -5,13 +5,13 @@ Fetched pages were summarized by a fetch tool, not read raw; treat details as ne
 
 ## Sources
 
-| URL | Fetched | Notes |
-|---|---|---|
-| https://cursor.com/cli | Yes | Marketing page; no flags |
-| https://cursor.com/docs/cli/overview | Yes | Modes, flags, sessions, cloud handoff |
-| https://cursor.com/docs/cli/using | Yes | Slash commands, approvals, rules, MCP, review |
-| https://cursor.com/docs/cli/headless | Yes | Print mode, output formats, permissions |
-| https://cursor.com/changelog | Yes | Latest entries Oct-Nov 2026; no CLI-specific entry found |
+| URL                                  | Fetched | Notes                                                    |
+| ------------------------------------ | ------- | -------------------------------------------------------- |
+| https://cursor.com/cli               | Yes     | Marketing page; no flags                                 |
+| https://cursor.com/docs/cli/overview | Yes     | Modes, flags, sessions, cloud handoff                    |
+| https://cursor.com/docs/cli/using    | Yes     | Slash commands, approvals, rules, MCP, review            |
+| https://cursor.com/docs/cli/headless | Yes     | Print mode, output formats, permissions                  |
+| https://cursor.com/changelog         | Yes     | Latest entries Oct-Nov 2026; no CLI-specific entry found |
 
 Local binaries (`cursor-agent`, `agent`, `cursor`): not installed; nothing executed.
 Not fetched: worktree docs, hooks docs, subagent docs, GitHub Actions docs.

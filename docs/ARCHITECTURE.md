@@ -16,6 +16,7 @@
 ```
 
 ## Layers
+
 - **Contracts** (`src/runtime/contracts`): `AgentRuntime`, `RuntimeCapabilities`, normalized `RuntimeEvent` (with `sessionId`, monotonic `seq`, timestamp and `origin: runtime | app`), and `UserRequest`/`UserResponse` for questions the agent asks.
 - **Hermes adapter** (`src/runtime/adapters/hermes`):
   - `json-rpc-peer.ts` — bidirectional newline-delimited JSON-RPC. Integer ids for client calls, string ids (`srq-…`) for server requests. The reader never awaits handlers inline, so an unanswered approval cannot block event delivery.
@@ -28,6 +29,7 @@
 - **Headless** (`src/headless`): same adapter, no renderer; emits text, a final JSON object, or JSONL events.
 
 ## Event flow
+
 1. Gateway writes `{"method":"event","params":{type, session_id, payload}}`.
 2. Peer → adapter → `normalizeHermesEvent` → `RuntimeEvent` with sequence number.
 3. `App` queues events and flushes them into `conversationReducer` in one batch.
@@ -36,4 +38,5 @@
 Server requests (`approval`, `clarify`, `secret`, `sudo`) become `UserRequest`s, are queued in `App`, rendered inline above the composer, and resolved with the user's `UserResponse`.
 
 ## Decisions
+
 See [adr/](adr/).

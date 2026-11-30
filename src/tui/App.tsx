@@ -17,7 +17,12 @@ import { transcriptToMarkdown } from "../features/conversation/export"
 import type { ZynkConfig } from "../infrastructure/configuration/config"
 import type { Logger } from "../infrastructure/logging/logger"
 import type { RuntimeEvent, UserRequest, UserResponse } from "../runtime/contracts/events"
-import type { AgentRuntime, RuntimeCapabilities, SessionSummary } from "../runtime/contracts/runtime"
+import type {
+  AgentRuntime,
+  BusyMode,
+  RuntimeCapabilities,
+  SessionSummary,
+} from "../runtime/contracts/runtime"
 import { Composer } from "./components/Composer"
 import { ActivityLine, StatusBar } from "./components/StatusBar"
 import { Transcript } from "./components/Transcript"
@@ -40,11 +45,22 @@ import {
 import { ModelPicker } from "./overlays/ModelPicker"
 import { WorkflowView } from "./overlays/WorkflowView"
 import { QACenter } from "./overlays/QACenter"
+import { GitView } from "./overlays/GitView"
 import { detectGates } from "../features/qa/detect"
 import { fixPrompt, runQa, type QaRun } from "../features/qa/runner"
 import { toEpochSeconds, type SubagentNode } from "../features/workflow/timeline"
 
-type Overlay = "palette" | "sessions" | "theme" | "help" | "picker" | "model" | "workflow" | "qa" | null
+type Overlay =
+  | "palette"
+  | "sessions"
+  | "theme"
+  | "help"
+  | "picker"
+  | "model"
+  | "workflow"
+  | "qa"
+  | "git"
+  | null
 
 interface PendingRequest {
   request: UserRequest
@@ -218,6 +234,15 @@ export function App(props: AppProps) {
     switch (command.id) {
       case "workflow":
         return setOverlay("workflow")
+      case "queue":
+      case "now": {
+        const sid = sessionRef.current
+        if (!args.trim()) return notice("warn", `Usage: /${command.name} <message>`)
+        if (!sid) return notice("warn", "Still connecting to Hermes…")
+        return submitPrompt(sid, args.trim(), undefined, command.id === "queue" ? "queue" : "interrupt")
+      }
+      case "git":
+        return setOverlay("git")
       case "qa":
         setOverlay("qa")
         if (!qaRun || qaRun.done) startQa()
@@ -475,12 +500,15 @@ export function App(props: AppProps) {
     }
   }, [runtime])
 
-  const submitPrompt = async (sid: string, text: string, display?: string) => {
+  const submitPrompt = async (sid: string, text: string, display?: string, mode?: BusyMode) => {
     const busy = state.phase !== "idle"
     dispatch({ type: "user.submit", text: display ?? text, queued: busy })
     try {
-      const outcome = await runtime.submit(sid, text)
-      if (outcome === "steered") notice("info", "Message delivered to the running turn.")
+      const outcome = await runtime.submit(sid, text, busy ? { busy: mode ?? props.config.busyInput } : {})
+      if (outcome === "steered") notice("info", "Added to the running task; it continues from where it is.")
+      else if (outcome === "redirected")
+        notice("info", "Redirected the running task; its work so far is kept.")
+      else if (outcome === "queued" && busy) notice("info", "Queued; it runs when the current task finishes.")
     } catch (error) {
       dispatch({ type: "submit.failed", message: error instanceof Error ? error.message : String(error) })
       setPrefill({ text, nonce: Date.now() })
@@ -511,6 +539,10 @@ export function App(props: AppProps) {
     if (key.ctrl && key.name === "w") {
       key.preventDefault()
       return setOverlay("workflow")
+    }
+    if (key.ctrl && key.name === "g") {
+      key.preventDefault()
+      return setOverlay("git")
     }
     if (key.ctrl && key.name === "k") {
       key.preventDefault()
@@ -661,7 +693,11 @@ export function App(props: AppProps) {
         onHistoryPush={appendHistory}
         placeholder={
           state.phase !== "idle"
-            ? "Queue a follow-up, or esc to interrupt"
+            ? props.config.busyInput === "steer"
+              ? "Add to the running task · /queue run after · /now redirect · esc stop"
+              : props.config.busyInput === "queue"
+                ? "Queue a follow-up · /now redirect · esc stop"
+                : "Redirect the running task · /queue run after · esc stop"
             : "Message Hermes — / commands, @ files"
         }
         width={width}
@@ -737,6 +773,19 @@ export function App(props: AppProps) {
             if (!qaRun) return
             setOverlay(null)
             void submit(fixPrompt(qaRun))
+          }}
+          onClose={() => setOverlay(null)}
+        />
+      ) : null}
+      {overlay === "git" ? (
+        <GitView
+          cwd={props.cwd}
+          width={width}
+          height={height}
+          notice={notice}
+          onAgent={(prompt) => {
+            setOverlay(null)
+            void submit(prompt)
           }}
           onClose={() => setOverlay(null)}
         />

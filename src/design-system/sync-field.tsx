@@ -273,7 +273,9 @@ export function SyncField({ cols, rows, animate, energetic = false, style = "bra
 
   const grays = useMemo(
     () =>
-      Array.from({ length: LEVELS }, (_, i) => mix(theme.subtle, theme.fg, Math.pow(i / (LEVELS - 1), 0.8))),
+      Array.from({ length: LEVELS }, (_, i) =>
+        mix(theme.subtle, theme.fg, 0.85 * Math.pow(i / (LEVELS - 1), 0.9)),
+      ),
     [theme],
   )
 

@@ -148,7 +148,8 @@ export function Shimmer({
   const { theme } = useTheme()
   useTick(active, 83)
   const lo = base ?? theme.muted
-  const hi = peak ?? theme.fg
+  // The sweep peaks short of full foreground: a calm sheen, not a light running through the text.
+  const hi = mixHex(lo, peak ?? theme.fg, 0.6)
   if (!active) return <span fg={lo}>{text}</span>
   const secs = (performance.now() - START) / 1000
   const n = Math.max(1, text.length - 1)

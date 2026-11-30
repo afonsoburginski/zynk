@@ -14,6 +14,8 @@ export const ConfigSchema = z.object({
   motion: z.enum(["full", "reduced"]).default("full"),
   /** How the welcome mark is drawn: braille dots (finer) or shaded glyphs. */
   mark: z.enum(["braille", "glyph"]).default("braille"),
+  /** A message sent while a task runs: add it to the task (steer), run it after (queue), or redirect. */
+  busyInput: z.enum(["steer", "queue", "interrupt"]).default("steer"),
   transcript: z
     .object({
       showReasoning: z.boolean().default(false),

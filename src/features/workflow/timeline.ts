@@ -225,3 +225,101 @@ export function firstSelectable(rows: Row[]): number {
   const i = rows.findIndex((r) => r.kind !== "header")
   return i < 0 ? 0 : i
 }
+
+import type { GraphEdge, GraphNode, NodeStatus } from "../graph/layout"
+
+const STEP_TO_NODE: Record<StepState, NodeStatus> = {
+  running: "running",
+  done: "done",
+  unfinished: "incomplete",
+  failed: "failed",
+  interrupted: "cancelled",
+  ended: "pending",
+}
+
+/**
+ * A turn as a pipeline: prompt → stages → outcome. Actions whose measured intervals overlap share a
+ * stage (they ran in parallel); an action with no reported end only overlaps what starts with it.
+ */
+export function turnPipeline(
+  turn: TurnStep,
+  now: number,
+  fmt: (s: number) => string,
+): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const promptId = `p-${turn.id}`
+  const nodes: GraphNode[] = [{ id: promptId, label: turn.prompt, status: "done", meta: "prompt" }]
+  const edges: GraphEdge[] = []
+  const tools = [...turn.tools].sort((a, b) => a.startedAt - b.startedAt)
+  const stages: ToolItem[][] = []
+  let stageEnd = -Infinity
+  for (const t of tools) {
+    const start = t.startedAt / 1000
+    const end = t.durationS !== undefined ? start + t.durationS : t.state === "running" ? now : start
+    if (stages.length && start < stageEnd) {
+      stages[stages.length - 1]!.push(t)
+      stageEnd = Math.max(stageEnd, end)
+    } else {
+      stages.push([t])
+      stageEnd = end
+    }
+  }
+  let prev = [promptId]
+  for (const stage of stages) {
+    const ids = stage.map((t) => t.id)
+    for (const t of stage)
+      nodes.push({
+        id: t.id,
+        label: `${t.name} ${t.label ?? t.preview ?? ""}`.trim(),
+        status: TOOL_TO_NODE[t.state],
+        meta: t.durationS !== undefined ? fmt(t.durationS) : t.state === "running" ? "running" : undefined,
+      })
+    for (const p of prev) for (const id of ids) edges.push({ from: p, to: id })
+    prev = ids
+  }
+  if (turn.state !== "running") {
+    const outId = `o-${turn.id}`
+    nodes.push({
+      id: outId,
+      label: turn.state === "ended" ? "ended" : turn.state,
+      status: STEP_TO_NODE[turn.state],
+      meta: turn.durationS !== undefined ? fmt(turn.durationS) : undefined,
+    })
+    for (const p of prev) edges.push({ from: p, to: outId })
+  }
+  return { nodes, edges }
+}
+
+const TOOL_TO_NODE: Record<ToolItem["state"], NodeStatus> = {
+  running: "running",
+  done: "done",
+  unfinished: "incomplete",
+}
+
+const AGENT_TO_NODE = (status: string): NodeStatus =>
+  status === "running" || status === "queued"
+    ? "running"
+    : status === "completed"
+      ? "done"
+      : status === "incomplete"
+        ? "incomplete"
+        : status === "interrupted" || status === "cancelled"
+          ? "cancelled"
+          : "failed"
+
+/** Subagents under a root "main agent" node, following the reported parent ids. */
+export function agentGraph(
+  agents: SubagentNode[],
+  now: number,
+  fmt: (s: number) => string,
+): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const ids = new Set(agents.map((a) => a.id))
+  const nodes: GraphNode[] = [{ id: "__main", label: "main agent", status: "done", meta: "session" }]
+  const edges: GraphEdge[] = []
+  for (const a of orderAgents(agents)) {
+    const status = AGENT_TO_NODE(a.status)
+    const elapsed = a.durationS ?? (status === "running" && a.startedAt ? now - a.startedAt : undefined)
+    nodes.push({ id: a.id, label: a.goal, status, meta: elapsed !== undefined ? fmt(elapsed) : undefined })
+    edges.push({ from: a.parentId && ids.has(a.parentId) ? a.parentId : "__main", to: a.id })
+  }
+  return { nodes, edges }
+}

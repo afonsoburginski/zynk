@@ -14,6 +14,9 @@ export type AppCommandId =
   | "interrupt"
   | "workflow"
   | "qa"
+  | "queue"
+  | "now"
+  | "git"
 
 export interface AppCommand {
   id: AppCommandId
@@ -36,6 +39,24 @@ export const APP_COMMANDS: AppCommand[] = [
     name: "workflow",
     aliases: ["flow", "wf"],
     description: "Plan, turn timeline and live subagents (ctrl+w)",
+  },
+  {
+    id: "queue",
+    name: "queue",
+    aliases: ["after"],
+    description: "Run a message after the current task finishes: /queue <message>",
+  },
+  {
+    id: "now",
+    name: "now",
+    aliases: ["redirect"],
+    description: "Redirect the running task right away, keeping its work: /now <message>",
+  },
+  {
+    id: "git",
+    name: "git",
+    aliases: ["review", "changes", "prs", "ci", "gh"],
+    description: "Changes and diffs, pull requests and Actions runs (ctrl+g)",
   },
   { id: "sessions", name: "sessions", aliases: ["resume"], description: "Browse and resume past sessions" },
   { id: "clear", name: "clear", aliases: [], description: "Clear the visible transcript (history is kept)" },

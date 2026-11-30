@@ -5,12 +5,12 @@ Fetched pages were summarized by a fetch tool; verify before relying on details.
 
 ## Sources
 
-| URL | Fetched | Notes |
-|---|---|---|
-| https://qoder.com/cli | Yes | Marketing; install, startup claim, SDK names |
-| https://docs.qoder.com/ | Yes | Product map |
-| https://docs.qoder.com/cli/overview | Yes | Modes, headless, extension points |
-| https://docs.qoder.com/cli/quick-start | Yes | Slash commands, permissions |
+| URL                                    | Fetched | Notes                                        |
+| -------------------------------------- | ------- | -------------------------------------------- |
+| https://qoder.com/cli                  | Yes     | Marketing; install, startup claim, SDK names |
+| https://docs.qoder.com/                | Yes     | Product map                                  |
+| https://docs.qoder.com/cli/overview    | Yes     | Modes, headless, extension points            |
+| https://docs.qoder.com/cli/quick-start | Yes     | Slash commands, permissions                  |
 
 Local `qodercli` binary: not installed; nothing executed. Note the docs show the launch command as `qoder`.
 Not fetched (links exist): Run Tasks guide (flags), Permissions, Subagent, Hooks, Skills, Parallel Collaboration, Working Modes, Cloud Agents pages. Quest mode is not mentioned in anything fetched, so its existence is unknown.

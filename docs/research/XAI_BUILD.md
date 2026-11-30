@@ -5,16 +5,16 @@ Naming: sources show the product as "Grok Build"; xAI was rebranded SpaceXAI in 
 
 ## Sources and fetch status
 
-| URL | Status |
-|---|---|
-| https://x.ai/build | FAILED: HTTP 403. No first-party page content was read. |
-| https://codersera.com/blog/xai-grok-build-skills-connectors-guide-2026/ | Fetched (third-party blog, cites xAI docs) |
-| https://alphasignal.ai/news/xai-drops-cursor-s-composer-2-5-into-grok-build-at-30x-lower-cost | Fetched (secondary) |
-| https://engadget.com/2211260/spacex-ai-grok-4-5-cursor | Fetched (secondary) |
-| https://cursor.com/changelog | Fetched (first-party) |
-| https://cursor.com/blog/joining-spacex | Appeared in search results only; NOT fetched |
-| Search result URLs (9to5mac 2026/08/14, hypebeast 2026/8, engadget acquisition article, builtin 2026-06-16) | Search snippets only; NOT fetched |
-| https://docs.x.ai/developers/advanced-api-usage/use-with-code-editors | Search snippet only; NOT fetched |
+| URL                                                                                                         | Status                                                  |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| https://x.ai/build                                                                                          | FAILED: HTTP 403. No first-party page content was read. |
+| https://codersera.com/blog/xai-grok-build-skills-connectors-guide-2026/                                     | Fetched (third-party blog, cites xAI docs)              |
+| https://alphasignal.ai/news/xai-drops-cursor-s-composer-2-5-into-grok-build-at-30x-lower-cost               | Fetched (secondary)                                     |
+| https://engadget.com/2211260/spacex-ai-grok-4-5-cursor                                                      | Fetched (secondary)                                     |
+| https://cursor.com/changelog                                                                                | Fetched (first-party)                                   |
+| https://cursor.com/blog/joining-spacex                                                                      | Appeared in search results only; NOT fetched            |
+| Search result URLs (9to5mac 2026/08/14, hypebeast 2026/8, engadget acquisition article, builtin 2026-06-16) | Search snippets only; NOT fetched                       |
+| https://docs.x.ai/developers/advanced-api-usage/use-with-code-editors                                       | Search snippet only; NOT fetched                        |
 
 Because x.ai/build and xAI docs were not read, everything below is secondary-source. Local `grok` binary not checked (task listed only cursor/qoder names); nothing executed.
 
@@ -30,19 +30,19 @@ Because x.ai/build and xAI docs were not read, everything below is secondary-sou
 
 ## Status classification (strict)
 
-| Claim | Class | Evidence |
-|---|---|---|
-| Grok Build early beta, 2026-05-14 (SuperGrok Heavy) | Confirmed shipped (secondary reports) | Search results, Codersera |
-| Opened to SuperGrok / X Premium+, 2026-05-25 | Confirmed shipped (single secondary source) | Codersera |
-| Open-sourced (Apache 2.0) 2026-07-15; v1.0.0 2026-08-07 | GA, secondary only | Codersera; not verified at x.ai |
-| Cursor Composer 2.5 selectable inside Grok Build, 2026-06-01 | Shipped (model deployment, not a product merge) | AlphaSignal |
-| Grok 4.5 trained with Cursor, default in Grok Build, 2026-07-09 | Shipped (secondary) | Engadget |
-| Grok models selectable inside Cursor (e.g. CLI `/model` lists Grok 4.7) | Observed first-party | cursor.com/cli |
-| Cursor voice chat powered by Grok Voice, 2026-11-06 | Observed first-party | cursor.com/changelog |
-| SpaceX(AI)-Cursor partnership, April 2026 | Confirmed (secondary) | Engadget |
-| SpaceX acquisition of Cursor (about $60B, all stock) closed 2026-08-14 | Reported closed by multiple outlets and a Cursor blog title ("joining SpaceX") seen in search; **first-party text not read**. Treat as "reported, unverified by us" | Search snippets |
-| Grok Build "Arena Mode" | Announced/not shipped | Codersera |
-| Any Cursor CLI embedding or merge with Grok Build as one product | **No evidence found.** Rumor/unknown | Absence in sources; Composio's Cursor MCP connector for Grok Build is third-party |
+| Claim                                                                   | Class                                                                                                                                                               | Evidence                                                                          |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Grok Build early beta, 2026-05-14 (SuperGrok Heavy)                     | Confirmed shipped (secondary reports)                                                                                                                               | Search results, Codersera                                                         |
+| Opened to SuperGrok / X Premium+, 2026-05-25                            | Confirmed shipped (single secondary source)                                                                                                                         | Codersera                                                                         |
+| Open-sourced (Apache 2.0) 2026-07-15; v1.0.0 2026-08-07                 | GA, secondary only                                                                                                                                                  | Codersera; not verified at x.ai                                                   |
+| Cursor Composer 2.5 selectable inside Grok Build, 2026-06-01            | Shipped (model deployment, not a product merge)                                                                                                                     | AlphaSignal                                                                       |
+| Grok 4.5 trained with Cursor, default in Grok Build, 2026-07-09         | Shipped (secondary)                                                                                                                                                 | Engadget                                                                          |
+| Grok models selectable inside Cursor (e.g. CLI `/model` lists Grok 4.7) | Observed first-party                                                                                                                                                | cursor.com/cli                                                                    |
+| Cursor voice chat powered by Grok Voice, 2026-11-06                     | Observed first-party                                                                                                                                                | cursor.com/changelog                                                              |
+| SpaceX(AI)-Cursor partnership, April 2026                               | Confirmed (secondary)                                                                                                                                               | Engadget                                                                          |
+| SpaceX acquisition of Cursor (about $60B, all stock) closed 2026-08-14  | Reported closed by multiple outlets and a Cursor blog title ("joining SpaceX") seen in search; **first-party text not read**. Treat as "reported, unverified by us" | Search snippets                                                                   |
+| Grok Build "Arena Mode"                                                 | Announced/not shipped                                                                                                                                               | Codersera                                                                         |
+| Any Cursor CLI embedding or merge with Grok Build as one product        | **No evidence found.** Rumor/unknown                                                                                                                                | Absence in sources; Composio's Cursor MCP connector for Grok Build is third-party |
 
 Conflicts: sources disagree on Grok Build default model (4.5 vs 4.6 vs 4.7); pricing tiers differ across sources.
 

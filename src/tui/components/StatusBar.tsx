@@ -154,13 +154,14 @@ export function StatusBar({
     ? [
         ["esc", "interrupt"],
         ["ctrl+w", "workflow"],
-        ["enter", "queue follow-up"],
+        ["enter", "send to task"],
         ["ctrl+o", "tool output"],
       ]
     : [
         ["/", "commands"],
         ["@", "files"],
         ["ctrl+w", "workflow"],
+        ["ctrl+g", "git"],
         ["ctrl+r", "sessions"],
         ["ctrl+k", "palette"],
         ["f1", "help"],

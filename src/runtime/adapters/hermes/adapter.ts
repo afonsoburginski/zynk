@@ -2,6 +2,7 @@ import type { Subprocess } from "bun"
 import { fileURLToPath } from "node:url"
 import type { RuntimeEvent, UserRequest, UserResponse } from "../../contracts/events"
 import type {
+  BusyMode,
   AgentRuntime,
   CommandEntry,
   CommandResult,
@@ -227,9 +228,43 @@ export class HermesRuntime implements AgentRuntime {
     await this.rpc("session.close", { session_id: id }).catch(() => {})
   }
 
-  async submit(sessionId: string, text: string): Promise<SubmitOutcome> {
-    const raw = PromptSubmitResultWire.parse(await this.rpc("prompt.submit", { session_id: sessionId, text }))
-    return raw.status ?? "streaming"
+  /**
+   * Sends a prompt. While a turn runs, Zynk chooses the behaviour itself instead of inheriting
+   * Hermes' `display.busy_input_mode` (whose default interrupts and restarts the task).
+   */
+  async submit(sessionId: string, text: string, options: { busy?: BusyMode } = {}): Promise<SubmitOutcome> {
+    const plain = async (extra: Record<string, unknown> = {}) =>
+      PromptSubmitResultWire.parse(await this.rpc("prompt.submit", { session_id: sessionId, text, ...extra }))
+        .status ?? "streaming"
+    const correction = async (method: "session.steer" | "session.redirect") => {
+      try {
+        const r = (await this.rpc(method, { session_id: sessionId, text })) as { status?: string }
+        return r.status ?? "rejected"
+      } catch (error) {
+        if (error instanceof RpcError && (error.code === 4010 || error.code === 4001)) return "unsupported"
+        throw error
+      }
+    }
+    switch (options.busy) {
+      case "steer": {
+        const status = await correction("session.steer")
+        if (status === "queued") return "steered"
+        // "rejected" means the turn already ended: send it as a normal prompt.
+        return status === "rejected" ? plain() : plain({ queued: true })
+      }
+      case "queue":
+        return plain({ queued: true })
+      case "interrupt": {
+        const status = await correction("session.redirect")
+        if (status === "redirected") return "redirected"
+        if (status === "queued") return "queued"
+        if (status === "rejected") return plain()
+        await this.interrupt(sessionId).catch(() => false)
+        return plain({ queued: true })
+      }
+      default:
+        return plain()
+    }
   }
 
   async interrupt(sessionId: string): Promise<boolean> {

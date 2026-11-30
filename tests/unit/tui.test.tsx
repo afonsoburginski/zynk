@@ -121,7 +121,7 @@ describe("TUI", () => {
     const { t, until } = await setup(runtime)
     await t.mockInput.typeText("long task")
     t.mockInput.pressEnter()
-    await until((f) => f.includes("esc to interrupt"))
+    await until((f) => f.includes("esc stop"))
     t.mockInput.pressEscape()
     await Bun.sleep(30)
     expect(runtime.interrupted).toBe(1)

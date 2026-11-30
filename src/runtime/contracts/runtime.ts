@@ -48,6 +48,12 @@ export interface Completion {
 
 export type SubmitOutcome = "streaming" | "queued" | "steered" | "redirected"
 
+/**
+ * What a prompt sent during a running turn does: `steer` adds it to the running task after the
+ * current action (work continues), `queue` runs it after the task, `interrupt` redirects the task.
+ */
+export type BusyMode = "steer" | "queue" | "interrupt"
+
 export interface CommandResult {
   output?: string
   /** A prompt the command expanded to; the caller submits it as a normal turn. */
@@ -70,7 +76,7 @@ export interface AgentRuntime {
   listSessions(limit?: number): Promise<SessionSummary[]>
   closeSession(id: string): Promise<void>
 
-  submit(sessionId: string, text: string): Promise<SubmitOutcome>
+  submit(sessionId: string, text: string, options?: { busy?: BusyMode }): Promise<SubmitOutcome>
   interrupt(sessionId: string): Promise<boolean>
 
   listCommands(sessionId?: string): Promise<CommandEntry[]>
