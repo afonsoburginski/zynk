@@ -404,6 +404,28 @@ export function App(props: AppProps) {
     }
   }, [runtime])
 
+  const loadTail = useMemo(() => {
+    if (!(runtime instanceof HermesRuntime)) return undefined
+    return async (id: string) => {
+      const sid = sessionRef.current
+      if (!sid) return { available: false, text: "", truncated: false }
+      const r = await runtime.request<{ available?: boolean; text?: string; truncated?: boolean }>(
+        "subagent.tail",
+        { session_id: sid, subagent_id: id },
+      )
+      return { available: !!r.available, text: r.text ?? "", truncated: !!r.truncated }
+    }
+  }, [runtime])
+
+  const interruptAgent = useMemo(() => {
+    if (!(runtime instanceof HermesRuntime)) return undefined
+    return async (id: string) => {
+      const sid = sessionRef.current
+      if (!sid) return
+      await runtime.request("subagent.interrupt", { session_id: sid, subagent_id: id })
+    }
+  }, [runtime])
+
   const runLoaders = useMemo(() => {
     if (!(runtime instanceof HermesRuntime)) return {}
     const toNode = (a: Record<string, unknown>): SubagentNode => ({
@@ -725,6 +747,8 @@ export function App(props: AppProps) {
           width={width}
           height={height}
           loadSubagents={loadSubagents}
+          loadTail={loadTail}
+          interruptAgent={interruptAgent}
           loadRuns={runLoaders.loadRuns}
           loadRun={runLoaders.loadRun}
           onClose={() => setOverlay(null)}

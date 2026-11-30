@@ -98,3 +98,52 @@ describe("layoutGantt", () => {
     expect(toEpochSeconds(null)).toBeUndefined()
   })
 })
+
+import { buildRows, firstSelectable, stepSelection, toolNodes } from "../../src/features/workflow/timeline"
+import { toolLines } from "../../src/features/workflow/inspect"
+
+describe("inspector model", () => {
+  const loaded = conversationReducer(initialConversation, {
+    type: "session.loaded",
+    sessionId: "s1",
+    info: {},
+    history: [],
+  })
+  const build = () => {
+    let s = conversationReducer(loaded, { type: "user.submit", text: "old turn" })
+    s = apply(s, [
+      { type: "tool.start", toolId: "a", name: "terminal", args: { command: "ls -la" } },
+      { type: "tool.complete", toolId: "a", name: "terminal", durationS: 2, resultText: "total 0" },
+    ])
+    s = conversationReducer(s, { type: "user.submit", text: "new turn" })
+    return apply(s, [{ type: "turn.start" }, { type: "tool.start", toolId: "b", name: "terminal" }])
+  }
+
+  test("an older turn without a completion item is 'ended', never a spinner", () => {
+    const s = build()
+    expect(buildTimeline(s).map((t) => t.state)).toEqual(["ended", "running"])
+  })
+
+  test("rows: newest turn is expanded, older ones fold; headers are skipped by selection", () => {
+    const rows = buildRows(build(), null, new Set())
+    expect(rows.map((r) => r.kind)).toEqual(["header", "turn", "turn", "tool"])
+    expect(firstSelectable(rows)).toBe(1)
+    expect(stepSelection(rows, 1, -1)).toBe(1)
+    expect(stepSelection(rows, 1, 1)).toBe(2)
+    const open = buildRows(build(), null, new Set(["u1"]))
+    expect(open.filter((r) => r.kind === "tool").length).toBeGreaterThanOrEqual(1)
+  })
+
+  test("tool detail shows input args and result; gantt nodes use measured start and reported duration", () => {
+    const s = build()
+    const tool = buildTimeline(s)[0]!.tools[0]!
+    const text = toolLines(tool, 60)
+      .map((l) => l.text)
+      .join("\n")
+    expect(text).toContain('"command": "ls -la"')
+    expect(text).toContain("total 0")
+    const [node] = toolNodes([tool])
+    expect(node!.durationS).toBe(2)
+    expect(node!.status).toBe("completed")
+  })
+})

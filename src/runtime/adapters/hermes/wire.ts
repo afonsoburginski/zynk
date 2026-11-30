@@ -47,6 +47,8 @@ export const CLIENT_COMMAND_METHODS = [
   "toolsets.list",
   "tools.configure",
   "subagent.list",
+  "subagent.tail",
+  "subagent.interrupt",
   "spawn_tree.list",
   "spawn_tree.load",
 ] as const

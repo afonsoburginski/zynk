@@ -1,6 +1,7 @@
 import type { ConversationState, ToolItem, TranscriptItem } from "../conversation/store"
 
-export type StepState = "running" | "done" | "unfinished" | "failed" | "interrupted"
+/** `ended`: a later prompt started, but the runtime never reported how this turn finished. */
+export type StepState = "running" | "done" | "unfinished" | "failed" | "interrupted" | "ended"
 
 export interface TurnStep {
   id: string
@@ -34,10 +35,18 @@ export function buildTimeline(state: ConversationState): TurnStep[] {
       current = undefined
     }
   }
-  // A turn without a completion item is still running only if the runtime says a turn is active.
-  for (const turn of turns) {
-    if (turn.state === "running" && state.phase === "idle") turn.state = "unfinished"
-  }
+  // A turn with no completion item: only the newest one can still be running, and only while the
+  // runtime has a turn active. An older one ended, but its outcome was never reported.
+  turns.forEach((turn, i) => {
+    if (turn.state !== "running") return
+    const isLast = i === turns.length - 1
+    if (isLast && state.phase !== "idle") return
+    turn.state = turn.tools.some((t) => t.state === "unfinished" || t.state === "running")
+      ? "unfinished"
+      : isLast
+        ? "unfinished"
+        : "ended"
+  })
   return turns
 }
 
@@ -117,4 +126,102 @@ export function summarizePlan(todos: ConversationState["todos"]): {
     total: todos.length,
     active: todos.find((t) => t.status === "in_progress")?.content,
   }
+}
+
+const TOOL_STATUS: Record<ToolItem["state"], string> = {
+  running: "running",
+  done: "completed",
+  unfinished: "incomplete",
+}
+
+/** Tool calls as Gantt nodes: bars use measured start and the reported duration, never a guess. */
+export function toolNodes(tools: ToolItem[]): SubagentNode[] {
+  return tools.map((t) => ({
+    id: t.id,
+    depth: 0,
+    goal: t.label ?? t.preview ?? t.name,
+    status: TOOL_STATUS[t.state],
+    startedAt: toEpochSeconds(t.startedAt),
+    durationS: t.durationS,
+  }))
+}
+
+/** Orders nodes depth-first so children sit under their parent. */
+export function orderAgents(nodes: SubagentNode[]): SubagentNode[] {
+  const byParent = new Map<string | undefined, SubagentNode[]>()
+  const ids = new Set(nodes.map((n) => n.id))
+  for (const n of nodes) {
+    const key = n.parentId && ids.has(n.parentId) ? n.parentId : undefined
+    byParent.set(key, [...(byParent.get(key) ?? []), n])
+  }
+  const out: SubagentNode[] = []
+  const walk = (parent: string | undefined, depth: number) => {
+    for (const n of (byParent.get(parent) ?? []).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))) {
+      out.push({ ...n, depth })
+      walk(n.id, depth + 1)
+    }
+  }
+  walk(undefined, 0)
+  return out
+}
+
+export type Row =
+  | { kind: "header"; key: string; title: string; meta?: string }
+  | { kind: "todo"; key: string; todo: ConversationState["todos"][number] }
+  | { kind: "turn"; key: string; turn: TurnStep; expanded: boolean }
+  | { kind: "tool"; key: string; tool: ToolItem; turn: TurnStep; last: boolean }
+  | { kind: "agent"; key: string; node: SubagentNode; last: boolean }
+
+/**
+ * Flat, navigable rows for the workflow list. Turns expand to their actions; the newest turn starts
+ * expanded. Headers are not selectable.
+ */
+export function buildRows(
+  state: ConversationState,
+  agents: SubagentNode[] | null,
+  expanded: ReadonlySet<string>,
+  agentsMeta?: string,
+): Row[] {
+  const rows: Row[] = []
+  const plan = summarizePlan(state.todos)
+  if (plan.total) {
+    rows.push({ kind: "header", key: "h-plan", title: "Plan", meta: `${plan.done}/${plan.total} completed` })
+    for (const todo of state.todos) rows.push({ kind: "todo", key: `todo-${todo.id}`, todo })
+  }
+  const timeline = buildTimeline(state)
+  const completed = timeline.filter((t) => t.state === "done").length
+  rows.push({
+    kind: "header",
+    key: "h-turns",
+    title: "Turns",
+    meta: timeline.length ? `${timeline.length} turns · ${completed} completed` : undefined,
+  })
+  timeline.forEach((turn, i) => {
+    const open = expanded.has(turn.id) || (i === timeline.length - 1 && !expanded.has(`-${turn.id}`))
+    rows.push({ kind: "turn", key: turn.id, turn, expanded: open })
+    if (open)
+      turn.tools.forEach((tool, j) =>
+        rows.push({ kind: "tool", key: tool.id, tool, turn, last: j === turn.tools.length - 1 }),
+      )
+  })
+  if (agents) {
+    rows.push({ kind: "header", key: "h-agents", title: "Agents", meta: agentsMeta })
+    const ordered = orderAgents(agents)
+    ordered.forEach((node, i) => {
+      const last = !ordered.slice(i + 1).some((m) => m.depth === node.depth && m.parentId === node.parentId)
+      rows.push({ kind: "agent", key: node.id, node, last })
+    })
+  }
+  return rows
+}
+
+/** Moves the selection to the next selectable row (skipping headers); stays put at the ends. */
+export function stepSelection(rows: Row[], from: number, dir: 1 | -1): number {
+  for (let i = from + dir; i >= 0 && i < rows.length; i += dir) if (rows[i]!.kind !== "header") return i
+  return from
+}
+
+export function firstSelectable(rows: Row[]): number {
+  const i = rows.findIndex((r) => r.kind !== "header")
+  return i < 0 ? 0 : i
 }

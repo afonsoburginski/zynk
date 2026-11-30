@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Workflow inspector: the view is now a navigable list (plan, turns that fold to their actions, subagents) with an inspector below. Turns open as a Gantt of their actions (measured start, reported duration, running actions grow with the clock); a tool shows its input args, result, diff and timing; an agent shows its status and live transcript (`subagent.tail`, polled) and can be interrupted with `x` twice (`subagent.interrupt`). `g` flips Gantt/details, pgup/pgdn scroll. Turns that lost their completion event now show as ended instead of a spinner.
 - Memory distill hook for Hermes (`integrations/hermes/`): on each session end, an auxiliary model distils durable facts from new user messages in any language, stores them in English in the holographic memory, and filters secrets and personal data. Fixes Hermes' English-only auto-extract leaving memory empty for non-English users.
 - QA Center (`/qa`): detects the project's gates (package.json scripts, Cargo, ruff/pytest, or `.zynk/qa.json`), runs them sequentially with live status, shows each gate's output, stores full logs as evidence under `.zynk/evidence/`, passes only on exit 0, skips heavy builds by default, and hands failures to the agent with `f`.
 - Agent graph in the workflow view: subagent tree with a Gantt track whose bars use reported durations or measured elapsed time for running agents, never a guess; `[`/`]` browses saved runs (`spawn_tree.list`/`load`), where agents saved mid-run show as incomplete and end at the tree's recorded end.
@@ -33,6 +35,7 @@
 - Added docs/NAMING.md with name availability and trademark risk.
 
 ## 0.1.0 — 2026-11-29
+
 - Hermes runtime adapter over `tui_gateway` stdio JSON-RPC: sessions, streaming, tool events, approvals, clarify/secret/sudo, interrupt, slash commands, path completion, capability discovery.
 - Conversational TUI: streaming Markdown transcript, tool rows with inline diffs, multiline composer with history and suggestions, session picker, command palette, inline approval panel, status bar, three themes.
 - Headless mode with text, JSON and JSONL output and documented exit codes.

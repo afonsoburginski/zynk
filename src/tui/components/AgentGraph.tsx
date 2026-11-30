@@ -1,27 +1,8 @@
 import { Spinner, formatDuration, formatTokens, truncate } from "../../design-system/components/primitives"
-import { layoutGantt, type SubagentNode } from "../../features/workflow/timeline"
+import { layoutGantt, orderAgents, type SubagentNode } from "../../features/workflow/timeline"
 import { useTheme } from "../theme-context"
 
 const isRunning = (status: string) => status === "running" || status === "queued"
-
-/** Orders nodes depth-first so children sit under their parent, as the tree prefixes assume. */
-function treeOrder(nodes: SubagentNode[]): SubagentNode[] {
-  const byParent = new Map<string | undefined, SubagentNode[]>()
-  const ids = new Set(nodes.map((n) => n.id))
-  for (const n of nodes) {
-    const key = n.parentId && ids.has(n.parentId) ? n.parentId : undefined
-    byParent.set(key, [...(byParent.get(key) ?? []), n])
-  }
-  const out: SubagentNode[] = []
-  const walk = (parent: string | undefined, depth: number) => {
-    for (const n of (byParent.get(parent) ?? []).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))) {
-      out.push({ ...n, depth })
-      walk(n.id, depth + 1)
-    }
-  }
-  walk(undefined, 0)
-  return out
-}
 
 /**
  * Subagents as a tree with a Gantt track: each bar spans the reported duration, or the elapsed time
@@ -29,7 +10,7 @@ function treeOrder(nodes: SubagentNode[]): SubagentNode[] {
  */
 export function AgentGraph({ nodes, width, now }: { nodes: SubagentNode[]; width: number; now: number }) {
   const { theme } = useTheme()
-  const ordered = treeOrder(nodes)
+  const ordered = orderAgents(nodes)
   const labelWidth = Math.max(24, Math.min(44, Math.floor(width * 0.38)))
   const metaWidth = 18
   const track = Math.max(10, width - labelWidth - metaWidth - 4)

@@ -16,6 +16,7 @@ export interface ToolItem {
   resultText?: string
   inlineDiff?: string
   startedAt: number
+  args?: Record<string, unknown>
 }
 
 export type TranscriptItem =
@@ -203,6 +204,7 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
         name: event.name,
         label: event.label,
         preview: event.preview,
+        args: event.args,
         state: "running",
         startedAt: event.at,
       }
