@@ -1,8 +1,25 @@
 # Hermes integration
 
-Verified against Hermes Agent v0.21.5 (upstream 46904a3, 2026-09-24) on 2026-11-29.
+Verified against Hermes Agent upstream caafe53 (2026-11-19) on 2026-11-30.
 
 ## Transport and launch
+
+### Attached to the profile gateway (default)
+
+Current Hermes refuses a standalone stdio gateway while the profile's gateway runs ("owned by a running gateway; attach to it instead"); the stock TUI and Desktop attach to it over WebSocket. Zynk does the same (`src/runtime/adapters/hermes/ws-channel.ts`):
+
+1. `hermes gateway attach --json --start` prints a grant (`url`, `protocols`) and starts the gateway when none runs. The ticket inside is single-use, valid 30 s, and never logged.
+2. `new WebSocket(url, protocols)` on loopback, no `Origin` header; the server must accept the `hermes-gateway-v1` subprotocol. One JSON-RPC 2.0 object per text frame, still peer-to-peer.
+3. On `gateway.ready`: `client.capabilities {server_requests: true}`, a `gateway.ping` every 15 s when `heartbeat` is set, then `runtime.describe`, whose `session_create.sources/parameters` decide which `session.create` keys Zynk may send (`source: "tui"`, `request_id`, `cwd`, `client: {name: "zynk"}`).
+4. Sessions: `session.create` / `session.resume {display_projection: true}` return a `subscription_id`; `prompt.submit`, `session.steer` and `session.redirect` carry an `input_id`; admission answers `queued` even on an idle session, which Zynk reports as started. On exit Zynk calls `session.detach` (end reason `tui_shutdown`) instead of `session.close`, which does not exist on this surface; a detach never stops a running turn.
+5. Approvals and clarifies arrive as `approval.request` / `clarify.request` events and are settled with `approval.respond` / `clarify.respond` and their exact parameter sets (`session_id`, `execution_generation`, `prompt_id`, `choice`/`answer`). Each prompt id is answered once; with no UI handler the answer is deny / empty.
+6. A dropped socket (gateway restart, update, idle exit) reconnects with backoff (1 s doubling to 30 s, 8 attempts, `--recover` on the first 3), a fresh ticket, and `session.resume` of every held session. Only when every attempt fails does the UI report the runtime as gone.
+
+Known Hermes bug (2026-11-30): with `display.runtime_footer.enabled: true`, the reply becomes a `FooteredReply` that `deepcopy` cannot rebuild, so `message.complete` is never published and every client waits forever. Keep the runtime footer off until it is fixed upstream.
+
+### Private stdio gateway (fallback)
+
+Used only when attach fails for a reason other than missing dependencies. It holds the profile, so no other Hermes client can start a gateway while Zynk runs.
 
 - Zynk starts `src/runtime/adapters/hermes/bootstrap.py` with the interpreter from the `hermes` launcher. The shim asks Hermes to build the child environment with the same functions `hermes --tui` uses (`build_subprocess_env(scrub_secrets=False, inherit_profile_home=True)`, `apply_terminal_config_to_env`, launch cwd into `HERMES_CWD`/`TERMINAL_CWD`/`HERMES_TUI_CWD`, `main_tui_launch._apply_tui_python_env`), then `exec`s `python -m tui_gateway.entry`. Zynk copies none of that logic, so profile home, `.env`, terminal backend settings and the install's Python path follow whatever the installed Hermes does.
 - If those functions are missing in a future Hermes, the shim exits with code 86 and Zynk falls back to a direct spawn (`PYTHONPATH=<root>`). `/doctor` shows which launch was used; the contract test fails if the functions disappear. `_apply_tui_python_env` is private to Hermes, a known coupling accepted for launch parity.
@@ -69,16 +86,58 @@ Every other Hermes command (skills, quick commands, `/cron`, ...) still goes thr
 
 ## Memory and retrieval (RAG)
 
-What Hermes provides and how Zynk uses it, verified 2026-11-29:
+What Hermes provides and how Zynk uses it, verified 2026-11-30:
 
-| Source                                              | What it retrieves                                                                                                 | State                                  |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Holographic memory (`memory.provider: holographic`) | Facts with entity links, trust scores and HRR compositional retrieval; relevant facts are injected into each turn | Working, fed by the distill hook below |
-| `session_search` tool                               | Past conversations in `state.db` (FTS), summarised by the auxiliary model                                         | Working                                |
-| MCP servers (e.g. a personal dataset)               | Whatever the server indexes                                                                                       | Working when configured in Hermes      |
-| Built-in `MEMORY.md` / `USER.md`                    | Small always-injected notes                                                                                       | Working                                |
+| Source                                     | What it retrieves                                                                                     | State                             |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- | --------------------------------- |
+| mem0 (`memory.provider: mem0`, OSS mode)   | Facts extracted from every turn, semantic search, automatic dedup; recalled before each answer        | Working (setup below)             |
+| `session_search` tool                      | Past conversations in `state.db` (FTS), summarised by the auxiliary model                             | Working                           |
+| MCP servers (e.g. a personal dataset)      | Whatever the server indexes                                                                           | Working when configured in Hermes |
+| Built-in `MEMORY.md` / `USER.md`           | Small always-injected notes, mirrored to mem0                                                         | Working                           |
 
-**Memory distill hook** (`integrations/hermes/`): Hermes' built-in auto-extract only matches English phrases ("I prefer", "we decided"), so conversations in other languages never produced facts. The hook runs on `on_session_end`, reads only new user messages of the session from `state.db`, asks the auxiliary task `memory_distill` for durable facts written in English (preferences, decisions, conventions, tools; never secrets, contacts, financial or health data), filters them again locally, and stores them with `MemoryStore.add_fact` (duplicates are ignored). It answers the hook immediately and works in a detached child, keeps a per-session watermark, and logs to `$HERMES_HOME/logs/memory-distill.log`.
+Hermes runs the built-in notes plus exactly one external provider. mem0 extracts facts in any language by itself, so the holographic distill hook below is only for setups that keep `holographic`.
+
+### mem0, local store with Claude extraction
+
+`integrations/hermes/install.sh` sets it up; everything listens on loopback only.
+
+- **Store**: Qdrant server in Docker (`integrations/hermes/mem0/docker-compose.yml`), so every Hermes process (Zynk, CLI, gateway) shares one store. Local-file Qdrant would lock it to one process.
+- **Embeddings**: `nomic-embed-text` (768 dims) on Ollama in the same compose file, reached through Ollama's OpenAI-compatible `/v1/embeddings`. Anthropic has no embeddings API, and this model is small enough for a CPU-only machine.
+- **Extraction LLM**: Claude, through `integrations/hermes/mem0/claude_bridge.py`. mem0's OSS SDK needs an API key, while Hermes reaches Claude through the Claude Code OAuth login. The bridge is an OpenAI-compatible endpoint (`127.0.0.1:8765/v1`) that turns each request into one Hermes `call_llm` on the auxiliary task `mem0_extract`, so the credential stays inside Hermes and the model is chosen in Hermes config. It runs as the user service `zynk-mem0-bridge`.
+- **Config**: `$HERMES_HOME/mem0.json` (template `mem0/mem0.example.json`): `mode: oss`, a stable `user_id`, `sync_max_chars: 1200`. `MEM0_TELEMETRY=false` in `.env`. `memory.nudge_interval: 0`, since mem0 extracts on its own.
+
+### Model routing
+
+The Claude subscription is kept for the main coding turn; side work goes to the ChatGPT plan (`openai-codex`):
+
+```yaml
+auxiliary:
+  title_generation: { provider: openai-codex, model: gpt-6-luna, fallback_chain: [{ provider: anthropic, model: claude-haiku-5-5 }] }
+  side_question:    { provider: openai-codex, model: gpt-6-luna, fallback_chain: [{ provider: anthropic, model: claude-haiku-5-5 }] }  # /btw
+  compression:      { provider: openai-codex, model: gpt-6-luna, fallback_chain: [{ provider: anthropic, model: claude-haiku-5-5 }] }
+  background_review: { provider: openai-codex, model: gpt-6-luna, fallback_chain: [{ provider: anthropic, model: claude-haiku-5-5 }] }
+  mem0_extract:     { provider: anthropic, model: claude-haiku-5-5, fallback_chain: [{ provider: openai-codex, model: gpt-6-luna }] }
+```
+
+Unrouted auxiliary tasks fall back to the main model, so every frequent task is routed explicitly. `/bg` always uses the session model; there is no key to route it.
+
+A `research` profile (`hermes profile create research --clone`, then `model.provider: openai-codex`) answers questions and does web research on the ChatGPT plan, with its own `SOUL.md` that answers from knowledge before reaching for tools. Use it as `research chat -q "..."`, `hermes -p research`, or as the assignee of kanban cards.
+
+### Process skills
+
+`integrations/hermes/skills/` is linked into `$HERMES_HOME/skills/zynk/` by the installer, and a line in `SOUL.md` makes them the default way of working:
+
+| Skill                | Purpose                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `zynk-dev-method`    | Understand, plan in the todo list, implement without per-step tests, test plan, one gate run   |
+| `zynk-test-plan`     | Derive tests from the finished diff: risk per change, level per risk, one run, evidence        |
+| `zynk-orchestration` | Delegate or not, peer briefs, task graphs (waves, critical path, kanban `parents`), verify     |
+| `zynk-memory`        | Retrieval order (mem0, sessions, project sources, code wins) and what to store or never store |
+| `zynk-economy`       | Where each kind of work runs, fast answers, RTK, context hygiene                              |
+
+RTK: Hermes' `rtk-rewrite` plugin (a `pre_tool_call` hook) rewrites terminal commands through `rtk rewrite` when `rtk` is on `PATH`, and fails open.
+
+**Memory distill hook** (holographic only) (`integrations/hermes/`): Hermes' built-in auto-extract only matches English phrases ("I prefer", "we decided"), so conversations in other languages never produced facts. The hook runs on `on_session_end`, reads only new user messages of the session from `state.db`, asks the auxiliary task `memory_distill` for durable facts written in English (preferences, decisions, conventions, tools; never secrets, contacts, financial or health data), filters them again locally, and stores them with `MemoryStore.add_fact` (duplicates are ignored). It answers the hook immediately and works in a detached child, keeps a per-session watermark, and logs to `$HERMES_HOME/logs/memory-distill.log`.
 
 Install: `integrations/hermes/install-memory-distill.sh`, then add to the Hermes config:
 

@@ -1,6 +1,6 @@
 import type { Subprocess } from "bun"
 import { fileURLToPath } from "node:url"
-import type { RuntimeEvent, UserRequest, UserResponse } from "../../contracts/events"
+import type { ApprovalChoice, RuntimeEvent, UserRequest, UserResponse } from "../../contracts/events"
 import type {
   BusyMode,
   AgentRuntime,
@@ -14,9 +14,10 @@ import type {
   TranscriptEntry,
 } from "../../contracts/runtime"
 import { sanitizeTerminalText } from "../../../infrastructure/security/sanitize"
-import { JsonRpcPeer, RpcError, readLines, type LineChannel } from "./json-rpc-peer"
-import { locateHermes, type HermesInstall } from "./locate"
+import { JsonRpcPeer, RpcError, readLines } from "./json-rpc-peer"
+import { hermesCommand, locateHermes, type HermesInstall } from "./locate"
 import { normalizeHermesEvent } from "./normalize"
+import { AttachError, attachGateway, openGatewaySocket, type GatewayChannel } from "./ws-channel"
 import {
   ApprovalRequestWire,
   ClarifyRequestWire,
@@ -38,12 +39,45 @@ export interface HermesRuntimeOptions {
   install?: HermesInstall
   cwd?: string
   readyTimeoutMs?: number
-  /** Injected for tests; production spawns `python -m tui_gateway.entry`. */
-  channelFactory?: () => { channel: LineChannel; kill: () => void; exited: Promise<number> }
+  /** Injected for tests; production attaches to the profile gateway over WebSocket. */
+  channelFactory?: () => GatewayChannel
   log?: (line: string) => void
 }
 
 type Listener<T> = (value: T) => void
+
+/**
+ * `ws`: attached to the profile's gateway (`hermes-gateway-v1`, the canonical surface).
+ * `stdio`: a private `tui_gateway.entry` child, only possible when no gateway owns the profile.
+ */
+export type GatewayTransport = "ws" | "stdio"
+
+interface CreationContract {
+  sources: string[]
+  parameters: string[]
+}
+
+/** Pending approval or clarify, published as an event on the canonical surface. */
+interface PromptEventPayload {
+  prompt_id?: string
+  execution_generation?: number
+  command?: string
+  description?: string
+  question?: string
+  choices?: string[]
+  multi_select?: boolean
+}
+
+const CLIENT_NAME = "zynk"
+const LAUNCH_SOURCE = "tui"
+const HEARTBEAT_INTERVAL_MS = 15_000
+const RECONNECT_BASE_MS = 1_000
+const RECONNECT_MAX_MS = 30_000
+const RECONNECT_ATTEMPTS = 8
+/** `hermes gateway attach --recover` replaces a gateway that is not ready; spend it on the first tries only. */
+const RECOVER_ATTEMPTS = 3
+const DETACH_TIMEOUT_MS = 3_000
+const SHUTDOWN_REASON = "tui_shutdown"
 
 const ROLE_MAP: Record<string, TranscriptEntry["role"]> = {
   user: "user",
@@ -59,6 +93,26 @@ function toHistory(messages: z.infer<typeof SessionCreateResultWire>["messages"]
     if (!role || !text) return []
     return [{ role, text: sanitizeTerminalText(text), ...(m.name ? { toolName: m.name } : {}) }]
   })
+}
+
+/** A stored row's display text: string content as is; a parts list joined, non-text parts labelled. */
+function rowText(content: unknown): string | undefined {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return undefined
+  return content
+    .map((part) =>
+      typeof part === "string"
+        ? part
+        : typeof part?.text === "string"
+          ? part.text
+          : part?.type
+            ? String(part.type).includes("image")
+              ? "[image]"
+              : `[${part.type}]`
+            : "",
+    )
+    .filter(Boolean)
+    .join("\n")
 }
 
 export type LaunchMode = "hermes-env" | "direct"
@@ -77,6 +131,7 @@ export class HermesRuntime implements AgentRuntime {
   readonly name = "hermes"
   private peer: JsonRpcPeer | undefined
   private kill: (() => void) | undefined
+  private gatewayPid: number | undefined
   private seq = 0
   private readonly eventListeners = new Set<Listener<RuntimeEvent>>()
   private readonly exitListeners = new Set<Listener<string>>()
@@ -84,6 +139,16 @@ export class HermesRuntime implements AgentRuntime {
   private capabilities: RuntimeCapabilities | undefined
   private readonly install: HermesInstall
   private stopping = false
+  /** How Zynk reaches the gateway; set by start(). */
+  transport: GatewayTransport = "ws"
+  private contract: CreationContract | undefined
+  /** Sessions this connection created or resumed, with the subscription to detach on exit. */
+  private readonly subscriptions = new Map<string, string>()
+  private readonly answeredPrompts = new Set<string>()
+  private heartbeat: ReturnType<typeof setInterval> | undefined
+  private reconnecting = false
+  /** Sessions with a turn in flight, from message.start / message.complete. */
+  private readonly runningSessions = new Set<string>()
 
   constructor(private readonly options: HermesRuntimeOptions = {}) {
     this.install = options.install ?? locateHermes()
@@ -91,6 +156,10 @@ export class HermesRuntime implements AgentRuntime {
 
   get installation(): HermesInstall {
     return this.install
+  }
+
+  processId(): number | undefined {
+    return this.gatewayPid
   }
 
   onEvent(listener: Listener<RuntimeEvent>): () => void {
@@ -113,21 +182,26 @@ export class HermesRuntime implements AgentRuntime {
   async start(): Promise<RuntimeCapabilities> {
     let peer: JsonRpcPeer
     if (this.options.channelFactory) {
+      this.transport = "stdio"
       peer = await this.connect(this.options.channelFactory)
     } else {
       try {
-        peer = await this.connect(() => this.spawnGateway("hermes-env"))
+        peer = await this.attach({ start: true })
       } catch (error) {
-        if (!(error instanceof StartupExit) || error.code !== BOOTSTRAP_FALLBACK_EXIT) throw error
-        this.options.log?.("[launch] Hermes launch env unavailable; falling back to a direct gateway spawn")
-        this.launchMode = "direct"
-        peer = await this.connect(() => this.spawnGateway("direct"))
+        if (error instanceof AttachError && error.terminal) throw error
+        // No gateway could be attached or started: a private stdio gateway still works, but it
+        // holds the profile so no other Hermes client can start one while Zynk runs.
+        this.options.log?.(
+          `[launch] gateway attach failed (${String(error)}); starting a private stdio gateway`,
+        )
+        peer = await this.spawnStdio()
       }
     }
 
     const declared = await peer
       .call<{ server_requests?: string[] }>("client.capabilities", { server_requests: true })
       .catch(() => ({ server_requests: [] as string[] }))
+    if (this.transport === "ws") await this.describe(peer)
     const methods = await this.discoverMethods()
     const has = (m: string) => methods.size === 0 || methods.has(m)
     this.capabilities = {
@@ -142,11 +216,91 @@ export class HermesRuntime implements AgentRuntime {
     return this.capabilities
   }
 
-  private async connect(
-    factory: () => { channel: LineChannel; kill: () => void; exited: Promise<number> },
-  ): Promise<JsonRpcPeer> {
-    const { channel, kill, exited } = factory()
+  /** Attaches to the profile gateway over WebSocket (starting it when `start`), and waits for ready. */
+  private async attach(mode: { start?: boolean; recover?: boolean }): Promise<JsonRpcPeer> {
+    const grant = await attachGateway(hermesCommand(this.install), mode)
+    this.transport = "ws"
+    return this.connect(() => openGatewaySocket(grant))
+  }
+
+  private async spawnStdio(): Promise<JsonRpcPeer> {
+    this.transport = "stdio"
+    try {
+      return await this.connect(() => this.spawnGateway("hermes-env"))
+    } catch (error) {
+      if (!(error instanceof StartupExit) || error.code !== BOOTSTRAP_FALLBACK_EXIT) throw error
+      this.options.log?.("[launch] Hermes launch env unavailable; falling back to a direct gateway spawn")
+      this.launchMode = "direct"
+      return this.connect(() => this.spawnGateway("direct"))
+    }
+  }
+
+  /** Reads which `session.create` sources and parameters this gateway accepts. */
+  private async describe(peer: JsonRpcPeer): Promise<void> {
+    const raw = await peer.call<{ session_create?: Partial<CreationContract> }>("runtime.describe", {})
+    this.contract = {
+      sources: raw.session_create?.sources ?? [],
+      parameters: raw.session_create?.parameters ?? [],
+    }
+  }
+
+  private startHeartbeat(peer: JsonRpcPeer): void {
+    this.stopHeartbeat()
+    this.heartbeat = setInterval(() => {
+      peer.call("gateway.ping", {}, HEARTBEAT_INTERVAL_MS * 3).catch(() => {
+        if (this.peer !== peer || this.stopping) return
+        this.options.log?.("[gateway] heartbeat unanswered; reconnecting")
+        this.kill?.()
+      })
+    }, HEARTBEAT_INTERVAL_MS)
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat) clearInterval(this.heartbeat)
+    this.heartbeat = undefined
+  }
+
+  /**
+   * The socket dropped while Zynk still runs (gateway restart, idle exit, update): attach again with
+   * a fresh ticket and resume every session this client held. A running turn keeps going on the
+   * gateway meanwhile; only after every attempt fails is the runtime reported as gone.
+   */
+  private async reconnect(code: number): Promise<void> {
+    if (this.reconnecting) return
+    this.reconnecting = true
+    this.stopHeartbeat()
+    this.options.log?.(`[gateway] connection closed (${code}); reconnecting`)
+    try {
+      for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS && !this.stopping; attempt++) {
+        await Bun.sleep(Math.min(RECONNECT_BASE_MS * 2 ** (attempt - 1), RECONNECT_MAX_MS))
+        try {
+          const peer = await this.attach({ recover: attempt <= RECOVER_ATTEMPTS })
+          await peer.call("client.capabilities", { server_requests: true }).catch(() => {})
+          await this.describe(peer)
+          for (const sessionId of [...this.subscriptions.keys()]) {
+            const raw = (await peer.call("session.resume", {
+              session_id: sessionId,
+              display_projection: true,
+            })) as { subscription_id?: string }
+            if (raw.subscription_id) this.subscriptions.set(sessionId, raw.subscription_id)
+          }
+          this.options.log?.(`[gateway] reconnected after ${attempt} attempt(s)`)
+          return
+        } catch (error) {
+          this.options.log?.(`[gateway] reconnect attempt ${attempt} failed: ${String(error)}`)
+          if (error instanceof AttachError && error.terminal) break
+        }
+      }
+      if (!this.stopping) for (const l of this.exitListeners) l(`Lost the Hermes gateway (code ${code})`)
+    } finally {
+      this.reconnecting = false
+    }
+  }
+
+  private async connect(factory: () => GatewayChannel): Promise<JsonRpcPeer> {
+    const { channel, kill, exited, pid } = factory()
     this.kill = kill
+    this.gatewayPid = pid
     const peer = new JsonRpcPeer(channel, {
       defaultTimeoutMs: 60_000,
       onProtocolError: (line, reason) => this.options.log?.(`[protocol] ${reason}: ${line.slice(0, 200)}`),
@@ -159,19 +313,30 @@ export class HermesRuntime implements AgentRuntime {
       if (method !== "event") return
       const parsed = EventEnvelopeWire.safeParse(params)
       if (!parsed.success) return
-      if (parsed.data.type === "gateway.ready") {
+      const { type, payload } = parsed.data
+      const sessionId = parsed.data.session_id ?? ""
+      if (type === "gateway.ready") {
         ready = true
+        if ((payload as { heartbeat?: boolean } | undefined)?.heartbeat) this.startHeartbeat(peer)
         markReady()
       }
-      this.dispatchEvent(parsed.data.type, parsed.data.session_id ?? "", parsed.data.payload)
+      if (type === "approval.request" || type === "clarify.request") {
+        void this.answerPromptEvent(type, sessionId, payload as PromptEventPayload)
+        return
+      }
+      if (type === "message.start") this.runningSessions.add(sessionId)
+      else if (type === "message.complete") this.runningSessions.delete(sessionId)
+      this.dispatchEvent(type, sessionId, payload)
     })
     peer.onRequest((method, params) => this.answerServerRequest(method, params))
     void peer.run().catch(() => {})
     void exited.then((code) => {
       peer.close(new Error(`Hermes gateway exited (${code})`))
+      if (this.peer !== peer) return
       // Exits before readiness are startup failures, reported by the race below, not runtime crashes.
-      if (ready && !this.stopping)
-        for (const l of this.exitListeners) l(`Hermes gateway exited with code ${code}`)
+      if (!ready || this.stopping) return
+      if (this.transport === "ws") void this.reconnect(code)
+      else for (const l of this.exitListeners) l(`Hermes gateway exited with code ${code}`)
     })
     const timeout = this.options.readyTimeoutMs ?? 30_000
     await Promise.race([
@@ -188,28 +353,64 @@ export class HermesRuntime implements AgentRuntime {
 
   async stop(): Promise<void> {
     this.stopping = true
+    this.stopHeartbeat()
+    // Detach rather than close: the gateway ends a session once no viewer is left, and never stops a running turn.
+    if (this.transport === "ws")
+      await Promise.all([...this.subscriptions.keys()].map((id) => this.closeSession(id, DETACH_TIMEOUT_MS)))
     this.peer?.close(new Error("Runtime stopped"))
     this.kill?.()
   }
 
   async createSession(options: { cwd: string; cols?: number; model?: string }): Promise<SessionHandle> {
-    const raw = await this.rpc("session.create", {
+    if (this.transport === "stdio") {
+      const raw = await this.rpc("session.create", {
+        cwd: options.cwd,
+        cwd_explicit: true,
+        cols: options.cols ?? 100,
+        source: "zynk",
+        ...(options.model ? { model: options.model } : {}),
+      })
+      return this.toHandle(SessionCreateResultWire.parse(raw))
+    }
+    if (this.contract && !this.contract.sources.includes(LAUNCH_SOURCE))
+      throw new Error(`This Hermes gateway does not accept "${LAUNCH_SOURCE}" sessions`)
+    const wanted: Record<string, unknown> = {
+      source: LAUNCH_SOURCE,
+      request_id: crypto.randomUUID(),
       cwd: options.cwd,
       cwd_explicit: true,
-      cols: options.cols ?? 100,
-      source: "zynk",
+      client: { name: CLIENT_NAME },
       ...(options.model ? { model: options.model } : {}),
-    })
-    return this.toHandle(SessionCreateResultWire.parse(raw))
+    }
+    const accepted = new Set(this.contract?.parameters ?? [])
+    const params = Object.fromEntries(Object.entries(wanted).filter(([key]) => accepted.has(key)))
+    return this.adopt(await this.rpc("session.create", params))
   }
 
   async resumeSession(id: string, options: { cols?: number } = {}): Promise<SessionHandle> {
-    const raw = await this.rpc("session.resume", {
-      session_id: id,
-      cols: options.cols ?? 100,
-      source: "zynk",
-    })
-    return this.toHandle(SessionCreateResultWire.parse(raw))
+    if (this.transport === "stdio") {
+      const raw = await this.rpc("session.resume", {
+        session_id: id,
+        cols: options.cols ?? 100,
+        source: "zynk",
+      })
+      return this.toHandle(SessionCreateResultWire.parse(raw))
+    }
+    return this.adopt(await this.rpc("session.resume", { session_id: id, display_projection: true }))
+  }
+
+  /** Reads a canonical session snapshot: display rows when sent, else stored rows with their text. */
+  private adopt(value: unknown): SessionHandle {
+    const raw = value as {
+      session_id?: string
+      subscription_id?: string
+      messages?: { content?: unknown }[]
+      display_messages?: unknown[]
+    }
+    if (raw.session_id && raw.subscription_id) this.subscriptions.set(raw.session_id, raw.subscription_id)
+    const stored = (raw.messages ?? []).map((row) => ({ ...row, text: rowText(row.content) }))
+    const messages = Array.isArray(raw.display_messages) ? raw.display_messages : stored
+    return this.toHandle(SessionCreateResultWire.parse({ ...raw, messages }))
   }
 
   async listSessions(limit = 50): Promise<SessionSummary[]> {
@@ -224,8 +425,19 @@ export class HermesRuntime implements AgentRuntime {
     }))
   }
 
-  async closeSession(id: string): Promise<void> {
-    await this.rpc("session.close", { session_id: id }).catch(() => {})
+  async closeSession(id: string, timeoutMs?: number): Promise<void> {
+    if (this.transport === "stdio") {
+      await this.rpc("session.close", { session_id: id }).catch(() => {})
+      return
+    }
+    const subscription = this.subscriptions.get(id)
+    this.subscriptions.delete(id)
+    if (!subscription) return
+    await this.rpc(
+      "session.detach",
+      { session_id: id, subscription_id: subscription, end_reason: SHUTDOWN_REASON },
+      timeoutMs,
+    ).catch(() => {})
   }
 
   /**
@@ -233,12 +445,22 @@ export class HermesRuntime implements AgentRuntime {
    * Hermes' `display.busy_input_mode` (whose default interrupts and restarts the task).
    */
   async submit(sessionId: string, text: string, options: { busy?: BusyMode } = {}): Promise<SubmitOutcome> {
-    const plain = async (extra: Record<string, unknown> = {}) =>
-      PromptSubmitResultWire.parse(await this.rpc("prompt.submit", { session_id: sessionId, text, ...extra }))
-        .status ?? "streaming"
+    // The canonical surface requires an input id per submission; a retry with the same id is deduplicated.
+    const inputId = () => (this.transport === "ws" ? { input_id: crypto.randomUUID() } : {})
+    const plain = async (extra: Record<string, unknown> = {}) => {
+      const status =
+        PromptSubmitResultWire.parse(
+          await this.rpc("prompt.submit", { session_id: sessionId, text, ...inputId(), ...extra }),
+        ).status ?? "streaming"
+      // Canonical admission answers "queued" even on an idle session, whose turn starts at once.
+      const idle = !this.runningSessions.has(sessionId)
+      return this.transport === "ws" && status === "queued" && !extra.queued && idle ? "streaming" : status
+    }
     const correction = async (method: "session.steer" | "session.redirect") => {
       try {
-        const r = (await this.rpc(method, { session_id: sessionId, text })) as { status?: string }
+        const r = (await this.rpc(method, { session_id: sessionId, text, ...inputId() })) as {
+          status?: string
+        }
         return r.status ?? "rejected"
       } catch (error) {
         if (error instanceof RpcError && (error.code === 4010 || error.code === 4001)) return "unsupported"
@@ -385,6 +607,62 @@ export class HermesRuntime implements AgentRuntime {
     for (const l of this.eventListeners) l(event)
   }
 
+  /**
+   * On the canonical surface approvals and clarifies arrive as events and are settled with
+   * `approval.respond` / `clarify.respond`, whose parameter sets are exact. Replayed events repeat a
+   * prompt id; each is answered once. Fails closed like the stdio path.
+   */
+  private async answerPromptEvent(
+    type: "approval.request" | "clarify.request",
+    sessionId: string,
+    p: PromptEventPayload,
+  ): Promise<void> {
+    if (!p.prompt_id || p.execution_generation === undefined || this.answeredPrompts.has(p.prompt_id)) return
+    this.answeredPrompts.add(p.prompt_id)
+    const control = {
+      session_id: sessionId,
+      execution_generation: p.execution_generation,
+      prompt_id: p.prompt_id,
+    }
+    const handler = this.requestHandler
+    try {
+      if (type === "approval.request") {
+        const response = handler
+          ? await handler({
+              kind: "approval",
+              requestId: p.prompt_id,
+              sessionId,
+              command: sanitizeTerminalText(p.command ?? ""),
+              description: sanitizeTerminalText(p.description ?? ""),
+              choices: p.choices?.length ? (p.choices as ApprovalChoice[]) : ["once", "deny"],
+            })
+          : undefined
+        const choice = response?.kind === "approval" ? response.choice : "deny"
+        await this.rpc("approval.respond", { ...control, choice })
+        return
+      }
+      const response = handler
+        ? await handler({
+            kind: "clarify",
+            requestId: p.prompt_id,
+            sessionId,
+            questions: [
+              {
+                id: p.prompt_id,
+                question: sanitizeTerminalText(p.question ?? ""),
+                choices: (p.choices ?? []).map(sanitizeTerminalText),
+                multiSelect: p.multi_select ?? false,
+              },
+            ],
+          })
+        : undefined
+      const answer = response?.kind === "clarify" ? (response.answers[p.prompt_id] ?? "") : ""
+      await this.rpc("clarify.respond", { ...control, answer })
+    } catch (error) {
+      this.options.log?.(`[prompt] ${type} ${p.prompt_id} not settled: ${String(error)}`)
+    }
+  }
+
   private async answerServerRequest(method: string, params: unknown): Promise<unknown> {
     const handler = this.requestHandler
     const request = this.toUserRequest(method, params)
@@ -460,11 +738,7 @@ export class HermesRuntime implements AgentRuntime {
     }
   }
 
-  private spawnGateway(mode: LaunchMode): {
-    channel: LineChannel
-    kill: () => void
-    exited: Promise<number>
-  } {
+  private spawnGateway(mode: LaunchMode): GatewayChannel {
     const { root, python } = this.install
     const pyPath = process.env.PYTHONPATH?.trim()
     const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(
@@ -501,6 +775,7 @@ export class HermesRuntime implements AgentRuntime {
         proc.kill()
       },
       exited: proc.exited,
+      pid: proc.pid,
     }
   }
 }

@@ -1,5 +1,4 @@
 import type { BoxRenderable } from "@opentui/core"
-import { useBlur, useFocus } from "@opentui/react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTheme } from "../tui/theme-context"
 import { mix } from "./brand"
@@ -11,7 +10,12 @@ import { mix } from "./brand"
  */
 export const RAMP = " .·,:;-~=+*ncvzyukxZYNK#%@"
 
-const TICK_MS = 80
+const TICK_MS = 66
+const START_T = 0.9
+/** Connecting or working: the sway runs this many times faster. */
+const ENERGETIC_SPEED = 2.4
+/** A stall longer than this (suspend, debugger) advances the pose by this much, not by the whole gap. */
+const MAX_FRAME_GAP_MS = 250
 /** Terminal cells are about twice as tall as they are wide. */
 const CELL_ASPECT = 2.05
 const MAX_STEPS = 64
@@ -234,22 +238,25 @@ export interface SyncFieldProps {
 export function SyncField({ cols, rows, animate, energetic = false, style = "braille" }: SyncFieldProps) {
   const { theme } = useTheme()
   const ref = useRef<BoxRenderable>(null)
-  const [t, setT] = useState(0.9)
-  const [focused, setFocused] = useState(true)
+  const [t, setT] = useState(START_T)
   const [spin, setSpin] = useState(0)
   const pose = useRef<MarkPose>({ yaw: 0.35, pitch: -0.12 })
   const dragFrom = useRef<number | null>(null)
 
-  // Hidden terminals get no frames: pausing on blur saves CPU and avoids redraw bursts on return.
-  useFocus(() => setFocused(true))
-  useBlur(() => setFocused(false))
-  const running = animate && focused
-
+  // Never paused on terminal blur: editors such as VS Code report blur whenever another pane takes
+  // focus, which froze the mark while it was still on screen. Time comes from the clock, not a tick
+  // count, so a late timer shows the right pose on its next frame instead of resuming a frozen one.
   useEffect(() => {
-    if (!running) return
-    const id = setInterval(() => setT((v) => v + (TICK_MS / 1000) * (energetic ? 2.4 : 1)), TICK_MS)
+    if (!animate) return
+    let last = performance.now()
+    const id = setInterval(() => {
+      const now = performance.now()
+      const dt = Math.min(now - last, MAX_FRAME_GAP_MS) / 1000
+      last = now
+      setT((v) => v + dt * (energetic ? ENERGETIC_SPEED : 1))
+    }, TICK_MS)
     return () => clearInterval(id)
-  }, [running, energetic])
+  }, [animate, energetic])
 
   // Target pose: a slow sway plus whatever spin the user dragged in; eased per tick.
   // Sway within ±0.6 rad so the letter never turns edge-on and always reads as a Z.

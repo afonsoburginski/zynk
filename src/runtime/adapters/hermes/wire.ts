@@ -80,6 +80,27 @@ export const USED_EVENTS = [
 
 export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as const
 
+/**
+ * Methods of the canonical `hermes-gateway-v1` surface Zynk calls when attached over WebSocket,
+ * checked against `x-canonical-methods`. `gateway.ping` is answered by the socket reader itself
+ * and is not part of the contract document.
+ */
+export const USED_CANONICAL_METHODS = [
+  "runtime.describe",
+  "session.create",
+  "session.resume",
+  "session.detach",
+  "session.interrupt",
+  "session.steer",
+  "session.redirect",
+  "prompt.submit",
+  "approval.respond",
+  "clarify.respond",
+] as const
+
+/** Approvals and clarifies arrive as these events on the canonical surface. */
+export const USED_CANONICAL_EVENTS = ["approval.request", "clarify.request"] as const
+
 const optStr = z.string().nullish()
 const optNum = z.number().nullish()
 

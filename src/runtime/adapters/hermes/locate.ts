@@ -6,6 +6,13 @@ export interface HermesInstall {
   root: string
   python: string
   source: "env" | "launcher" | "default"
+  /** The `hermes` command on PATH, used for CLI verbs such as `gateway attach`. */
+  launcher?: string
+}
+
+/** Argv prefix that runs the Hermes CLI: its launcher when installed, else the module with its interpreter. */
+export function hermesCommand(install: HermesInstall): string[] {
+  return install.launcher ? [install.launcher] : [install.python, "-m", "hermes_cli.main"]
 }
 
 const EXEC_LINE = /^exec\s+(\S+)/m
@@ -34,10 +41,10 @@ function whichHermes(): string | undefined {
 
 /** Resolves the Hermes source root and the interpreter its own launcher uses; never guesses a different venv. */
 export function locateHermes(env: Record<string, string | undefined> = process.env): HermesInstall {
-  if (env.HERMES_ROOT && env.HERMES_PYTHON) {
-    return { root: env.HERMES_ROOT, python: env.HERMES_PYTHON, source: "env" }
-  }
   const launcher = whichHermes()
+  if (env.HERMES_ROOT && env.HERMES_PYTHON) {
+    return { root: env.HERMES_ROOT, python: env.HERMES_PYTHON, source: "env", launcher }
+  }
   if (launcher) {
     const found = readLauncher(launcher)
     if (found.python && found.root) {
@@ -45,6 +52,7 @@ export function locateHermes(env: Record<string, string | undefined> = process.e
         root: env.HERMES_ROOT ?? found.root,
         python: env.HERMES_PYTHON ?? found.python,
         source: "launcher",
+        launcher,
       }
     }
   }
@@ -52,6 +60,7 @@ export function locateHermes(env: Record<string, string | undefined> = process.e
     root: env.HERMES_ROOT ?? join(homedir(), ".hermes", "hermes-agent"),
     python: env.HERMES_PYTHON ?? "python3",
     source: "default",
+    launcher,
   }
 }
 

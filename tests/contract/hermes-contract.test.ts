@@ -7,6 +7,8 @@ import { existsSync, readFileSync } from "node:fs"
 import { contractPath, locateHermes } from "../../src/runtime/adapters/hermes/locate"
 import {
   CLIENT_COMMAND_METHODS,
+  USED_CANONICAL_EVENTS,
+  USED_CANONICAL_METHODS,
   USED_EVENTS,
   USED_METHODS,
   USED_SERVER_REQUESTS,
@@ -22,6 +24,7 @@ describe.skipIf(!available)(`Hermes contract (${path})`, () => {
         methods: { name: string }[]
         "x-notifications": { name: string }[]
         "x-server-requests": { name: string }[]
+        "x-canonical-methods"?: { name: string }[]
       })
     : null
 
@@ -41,6 +44,18 @@ describe.skipIf(!available)(`Hermes contract (${path})`, () => {
   test("declares every server request Zynk answers", () => {
     const requests = new Set(doc!["x-server-requests"].map((r) => r.name))
     expect(USED_SERVER_REQUESTS.filter((r) => !requests.has(r))).toEqual([])
+  })
+
+  test("declares every canonical method Zynk calls over WebSocket", () => {
+    const canonical = new Set((doc!["x-canonical-methods"] ?? []).map((m) => m.name))
+    expect(USED_CANONICAL_METHODS.filter((m) => !canonical.has(m))).toEqual([])
+  })
+
+  test("publishes approvals and clarifies as events (gateway source)", () => {
+    const source = readFileSync(`${install.root}/gateway/session_pending_controls.py`, "utf8")
+    expect(
+      USED_CANONICAL_EVENTS.filter((e) => !source.includes(`'${e}'`) && !source.includes(`"${e}"`)),
+    ).toEqual([])
   })
 })
 

@@ -18,7 +18,7 @@ import {
 import { loadConfig } from "../../src/infrastructure/configuration/config"
 import { redactSecrets, sanitizeTerminalText } from "../../src/infrastructure/security/sanitize"
 import { normalizeHermesEvent } from "../../src/runtime/adapters/hermes/normalize"
-import { locateHermes } from "../../src/runtime/adapters/hermes/locate"
+import { hermesCommand, locateHermes } from "../../src/runtime/adapters/hermes/locate"
 
 describe("sanitizeTerminalText", () => {
   test("strips CSI, OSC (title, clipboard) and control characters, keeps text and newlines", () => {
@@ -140,11 +140,21 @@ describe("normalizeHermesEvent", () => {
 
 describe("locateHermes", () => {
   test("env overrides win", () => {
-    expect(locateHermes({ HERMES_ROOT: "/r", HERMES_PYTHON: "/p" })).toEqual({
-      root: "/r",
-      python: "/p",
-      source: "env",
-    })
+    // `launcher` is whatever `hermes` is on this machine's PATH, so it is checked for shape only.
+    const { launcher, ...found } = locateHermes({ HERMES_ROOT: "/r", HERMES_PYTHON: "/p" })
+    expect(found).toEqual({ root: "/r", python: "/p", source: "env" })
+    expect(launcher === undefined || typeof launcher === "string").toBe(true)
+  })
+
+  test("runs the CLI through the launcher when present, else the module", () => {
+    expect(hermesCommand({ root: "/r", python: "/p", source: "env", launcher: "/bin/hermes" })).toEqual([
+      "/bin/hermes",
+    ])
+    expect(hermesCommand({ root: "/r", python: "/p", source: "env" })).toEqual([
+      "/p",
+      "-m",
+      "hermes_cli.main",
+    ])
   })
 })
 
