@@ -82,7 +82,24 @@ export async function attachGateway(
   return {
     url: grant.url,
     protocols: grant.protocols.map(String),
-    pid: typeof grant.endpoint?.pid === "number" ? grant.endpoint.pid : undefined,
+    pid: typeof grant.endpoint?.pid === "number" ? grant.endpoint.pid : await gatewayPid(env ?? process.env),
+  }
+}
+
+/**
+ * The attached gateway's pid, for the sidebar's process tree: the grant does not carry it, but the
+ * gateway records itself in `$HERMES_HOME/gateway.pid` (`{"pid", "kind": "hermes-gateway", ...}`).
+ * Only a live process recorded as a gateway counts; anything else is treated as unknown.
+ */
+export async function gatewayPid(env: Record<string, string | undefined>): Promise<number | undefined> {
+  const home = env.HERMES_HOME || `${env.HOME ?? ""}/.hermes`
+  try {
+    const record = (await Bun.file(`${home}/gateway.pid`).json()) as { pid?: unknown; kind?: unknown }
+    if (typeof record.pid !== "number" || record.kind !== "hermes-gateway") return undefined
+    process.kill(record.pid, 0)
+    return record.pid
+  } catch {
+    return undefined
   }
 }
 

@@ -169,8 +169,8 @@ describe("sidebar", () => {
   test("is off by default: no sidebar at any width, and the empty frame is unchanged", async () => {
     const { until } = await setup(new FakeRuntime(), WIDE)
     const frame = await until((f) => f.includes("test-model"))
-    expect(frame).not.toContain("Metrics")
-    expect(frame).not.toContain("Processes")
+    expect(frame).not.toContain("METRICS")
+    expect(frame).not.toContain("PROCESSES")
   })
 
   test("enabled: metrics, file tree, process tree and links render beside the transcript", async () => {
@@ -180,23 +180,23 @@ describe("sidebar", () => {
       runtime.pid = process.pid
       const { until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
       const frame = await until(
-        (f) => f.includes("README.md") && f.includes("sleep 30") && f.includes("Links"),
+        (f) => f.includes("README.md") && f.includes("sleep 30") && f.includes("workflow"),
       )
-      for (const title of ["Metrics", "Files", "Processes", "Links"]) expect(frame).toContain(title)
+      for (const title of ["METRICS", "FILES", "PROCESSES"]) expect(frame).toContain(title)
       // Nothing was reported yet: absent values are dashes, never zeros.
       expect(frame).toMatch(/context\s+–/)
       expect(frame).toMatch(/tokens\s+–/)
       expect(frame).toMatch(/cost\s+–/)
       expect(frame).toMatch(/plan\s+–/)
       expect(frame).toMatch(/qa\s+–/)
-      // Counts Zynk derives itself are real zeros.
-      expect(frame).toMatch(/turns\s+0/)
-      expect(frame).toMatch(/tools\s+0 running · 0 done/)
+      // Counts Zynk derives itself are real zeros (tiles: turns, tools, agents, session); agents is unknown.
+      expect(frame).toMatch(/turns\s+tools\s+agents\s+session/)
+      expect(frame).toMatch(/\b0\s+0\s+–\s+(\d+s|–)/)
       expect(frame).toMatch(/src\//)
-      expect(frame).toMatch(/pid \d+ · /)
-      expect(frame).toMatch(/Workflow\s+ctrl\+w/)
-      expect(frame).toMatch(/Git and GitHub\s+ctrl\+g/)
-      expect(frame).toMatch(/QA Center\s+\/qa/)
+      // One row per process: command, then CPU and resident memory columns.
+      expect(frame).toMatch(/sleep 30\s+\d+%\s+\d+(\.\d)?[KMG]/)
+      // The view shortcuts are a dock of key chips.
+      expect(frame).toMatch(/w\s+workflow\s+g\s+git\s+q\s+qa/)
       for (const line of frame.split("\n")) expect(line.length).toBeLessThanOrEqual(WIDE.width)
     } finally {
       child.kill()
@@ -220,10 +220,11 @@ describe("sidebar", () => {
     const { t, until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
     await t.mockInput.typeText("go")
     t.mockInput.pressEnter()
-    const frame = await until((f) => /tools\s+0 running · 1 done/.test(f))
-    expect(frame).toMatch(/context\s+12%/)
-    expect(frame).toMatch(/tokens\s+in 1\.2k · out 340/)
-    expect(frame).toMatch(/turns\s+1/)
+    const frame = await until((f) => /context\s+[━─]+\s+12%/.test(f))
+    expect(frame).toMatch(/tokens\s+↑ 1\.2k\s+↓ 340/)
+    // One turn, one finished tool, agents not reported.
+    expect(frame).toMatch(/\b1\s+1\s+–\s/)
+    expect(frame).toMatch(/turns\s+tools\s+agents/)
     // The runtime never reported a cost, so none is shown.
     expect(frame).toMatch(/cost\s+–/)
   })
@@ -235,9 +236,9 @@ describe("sidebar", () => {
       onSidebarChange: (s) => saved.push(s.enabled),
     })
     t.mockInput.pressKey("b", { ctrl: true })
-    await until((f) => f.includes("Metrics") && f.includes("README.md"))
+    await until((f) => f.includes("METRICS") && f.includes("README.md"))
     t.mockInput.pressKey("b", { ctrl: true })
-    await until((f) => !f.includes("Metrics"))
+    await until((f) => !f.includes("METRICS"))
     expect(saved).toEqual([true, false])
   })
 
@@ -249,10 +250,10 @@ describe("sidebar", () => {
     })
     await t.mockInput.typeText("/sidebar on")
     t.mockInput.pressEnter()
-    await until((f) => f.includes("Metrics"))
+    await until((f) => f.includes("METRICS"))
     await t.mockInput.typeText("/sidebar off")
     t.mockInput.pressEnter()
-    await until((f) => !f.includes("Metrics"))
+    await until((f) => !f.includes("METRICS"))
     expect(saved).toEqual([true, false])
   })
 
@@ -263,9 +264,9 @@ describe("sidebar", () => {
       { sidebar: { enabled: true } },
     )
     const frame = await until((f) => f.includes("test-model"))
-    expect(frame).not.toContain("Metrics")
+    expect(frame).not.toContain("METRICS")
     t.mockInput.pressKey("l", { ctrl: true })
-    await until((f) => f.includes("needs 94 columns"))
+    await until((f) => f.includes("needs 102 columns"))
   })
 
   test("ctrl+l focuses it, tab picks a section, enter on a file puts @path in the composer, esc returns", async () => {
@@ -275,9 +276,9 @@ describe("sidebar", () => {
     t.mockInput.pressKey("l", { ctrl: true })
     await until((f) => f.includes("tab section"))
     t.mockInput.pressTab()
-    await until((f) => f.includes("▸ Files"))
+    await until((f) => f.includes("› FILES"))
     t.mockInput.pressArrow("down")
-    await until((f) => /→\s+README\.md/.test(f))
+    await until((f) => /▎\s+README\.md/.test(f))
     t.mockInput.pressEnter()
     await until((f) => f.includes("@README.md") && f.includes("ctrl+l focus"))
     await t.mockInput.typeText("explain")
@@ -303,7 +304,7 @@ describe("sidebar", () => {
 
   test("links open the existing views", async () => {
     const { t, until } = await setup(new FakeRuntime(), WIDE, { cwd: project(), sidebar: { enabled: true } })
-    await until((f) => f.includes("Links"))
+    await until((f) => f.includes("workflow"))
     t.mockInput.pressKey("l", { ctrl: true })
     await until((f) => f.includes("tab section"))
     await t.mockInput.typeText("w")
@@ -325,6 +326,6 @@ describe("sidebar", () => {
     writeFileSync(join(dir, "created.txt"), "")
     await t.mockInput.typeText("write it")
     t.mockInput.pressEnter()
-    await until((f) => f.includes("created.txt") && /tools\s+0 running · 1 done/.test(f), 6000)
+    await until((f) => f.includes("created.txt") && /\b1\s+1\s+–\s/.test(f), 6000)
   })
 })

@@ -74,11 +74,14 @@ export interface ProcessTree {
   truncated: boolean
 }
 
+/** An exited child its parent has not reaped yet: it holds no resources and runs nothing. */
+export const isZombie = (row: ProcessRow): boolean => row.command.endsWith("<defunct>")
+
 /** The descendants of `rootPid`, as a tree ordered by pid (roughly start order). The root itself is not included. */
 export function buildProcessTree(rows: ProcessRow[], rootPid: number, limit = MAX_PROCESS_ROWS): ProcessTree {
   const byParent = new Map<number, ProcessRow[]>()
   for (const row of rows) {
-    if (row.pid === row.ppid) continue
+    if (row.pid === row.ppid || isZombie(row)) continue
     const siblings = byParent.get(row.ppid)
     if (siblings) siblings.push(row)
     else byParent.set(row.ppid, [row])

@@ -9,6 +9,7 @@ import {
   type FileStatus,
 } from "../../../features/sidebar/file-tree"
 import { clipText, windowStart } from "../../../features/sidebar/layout"
+import { countStatuses } from "../../../features/sidebar/visual"
 import { useTheme } from "../../theme-context"
 import { BODY_INDENT, Row, Section } from "./Section"
 import { useFileSnapshot } from "./use-file-snapshot"
@@ -24,6 +25,16 @@ const STATUS_MARK: Record<FileStatus, string> = {
   deleted: "D",
   untracked: "?",
   conflicted: "!",
+}
+
+/** Order and wording of the change summary above the tree. */
+const SUMMARY_ORDER: readonly FileStatus[] = ["conflicted", "modified", "added", "deleted", "untracked"]
+const SUMMARY_LABEL: Record<FileStatus, string> = {
+  modified: "modified",
+  added: "added",
+  deleted: "deleted",
+  untracked: "new",
+  conflicted: "conflict",
 }
 
 const statusColor = (status: FileStatus, theme: Theme): string =>
@@ -77,7 +88,6 @@ export function FilesSection({
 
   const footer = snapshot?.note
   const capacity = Math.max(1, rows - 1 - (footer ? 1 : 0))
-  const start = windowStart(list.length, cursor, capacity)
 
   const moveTo = (index: number) => {
     const target = list[Math.min(list.length - 1, Math.max(0, index))]
@@ -115,10 +125,29 @@ export function FilesSection({
   })
 
   const nameWidth = Math.max(1, width - BODY_INDENT - MARKER_COLUMNS)
-  const meta = snapshot ? `${snapshot.files}${snapshot.truncated ? "+" : ""}` : undefined
+  const counts = useMemo(() => (snapshot ? countStatuses(snapshot.root) : undefined), [snapshot])
+  const summary = counts
+    ? SUMMARY_ORDER.filter((s) => counts[s] > 0).map((s) => ({
+        text: `${counts[s]} ${SUMMARY_LABEL[s]}`,
+        color: statusColor(s, theme),
+      }))
+    : []
+  const changed = counts ? SUMMARY_ORDER.reduce((sum, s) => sum + counts[s], 0) : 0
+  const total = snapshot ? `${snapshot.files}${snapshot.truncated ? "+" : ""}` : undefined
+  const meta = total === undefined ? undefined : changed > 0 ? `${changed} changed · ${total}` : total
+  const listCapacity = Math.max(1, capacity - (summary.length ? 1 : 0))
+  const listStart = windowStart(list.length, cursor, listCapacity)
 
   return (
-    <Section title="Files" meta={meta} rows={rows} active={active} onSelect={onSelect}>
+    <Section
+      title="Files"
+      meta={meta}
+      metaColor={changed > 0 ? theme.warning : undefined}
+      rows={rows}
+      width={width}
+      active={active}
+      onSelect={onSelect}
+    >
       <box
         flexDirection="column"
         flexShrink={0}
@@ -127,24 +156,47 @@ export function FilesSection({
           moveTo(cursor + (e.scroll.direction === "up" ? -WHEEL_STEP_ROWS : WHEEL_STEP_ROWS))
         }}
       >
+        {summary.length ? (
+          <box height={1} flexShrink={0} paddingLeft={BODY_INDENT}>
+            <text wrapMode="none">
+              {summary.map((piece, i) => (
+                <span key={piece.text} fg={piece.color}>
+                  {`${i ? " · " : ""}${piece.text}`}
+                </span>
+              ))}
+            </text>
+          </box>
+        ) : null}
         {error ? (
           <text fg={theme.error} wrapMode="none">
             {clipText(`Could not read files: ${error}`, width)}
           </text>
         ) : !snapshot ? (
           <text fg={theme.subtle} wrapMode="none">
-            Reading files…
+            {" Reading files…"}
           </text>
         ) : list.length === 0 ? (
           <text fg={theme.subtle} wrapMode="none">
-            No files
+            {" No files"}
           </text>
         ) : (
-          list.slice(start, start + capacity).map((row, i) => {
-            const index = start + i
+          list.slice(listStart, listStart + listCapacity).map((row, i) => {
+            const index = listStart + i
             const { node } = row
             const isDir = node.kind === "dir"
-            const label = `${" ".repeat(row.depth * INDENT_PER_LEVEL)}${isDir ? (row.open ? "▾" : "▸") : " "} ${node.name}${isDir ? "/" : ""}`
+            const indent = " ".repeat(row.depth * INDENT_PER_LEVEL)
+            const chevron = isDir ? (row.open ? "▾ " : "▸ ") : "  "
+            const name = clipText(
+              `${node.name}${isDir ? "/" : ""}`,
+              Math.max(1, nameWidth - indent.length - 2),
+            )
+            const nameColor = node.status
+              ? statusColor(node.status, theme)
+              : isDir
+                ? theme.fg
+                : node.name.startsWith(".")
+                  ? theme.subtle
+                  : theme.muted
             const marker = isDir
               ? !row.open && node.changed > 0
                 ? { text: "●", color: theme.warning }
@@ -162,8 +214,16 @@ export function FilesSection({
                   else setCursorPath(node.path)
                 }}
               >
-                <text flexGrow={1} fg={isDir ? theme.fg : theme.muted} wrapMode="none">
-                  {clipText(label, nameWidth)}
+                <text flexGrow={1} wrapMode="none">
+                  <span fg={theme.subtle}>{indent}</span>
+                  <span fg={theme.subtle}>{chevron}</span>
+                  {isDir ? (
+                    <span fg={nameColor}>
+                      <strong>{name}</strong>
+                    </span>
+                  ) : (
+                    <span fg={nameColor}>{name}</span>
+                  )}
                 </text>
                 <text width={MARKER_COLUMNS} fg={marker?.color} wrapMode="none">
                   {marker ? ` ${marker.text}` : ""}

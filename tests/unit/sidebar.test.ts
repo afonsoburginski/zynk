@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveSlash } from "../../src/features/commands/registry"
@@ -35,7 +35,6 @@ import {
   CONTEXT_WARN_PERCENT,
   contextTone,
   deriveMetrics,
-  formatCostUsd,
   formatElapsed,
   sessionElapsedSeconds,
 } from "../../src/features/sidebar/metrics"
@@ -49,6 +48,15 @@ import {
   parsePs,
   type ProcessRow,
 } from "../../src/features/sidebar/processes"
+import {
+  compactCommand,
+  countStatuses,
+  formatClock,
+  formatCostUsd,
+  meterCells,
+  splitColumns,
+} from "../../src/features/sidebar/visual"
+import { gatewayPid } from "../../src/runtime/adapters/hermes/ws-channel"
 import type { QaRun } from "../../src/features/qa/runner"
 import { ConfigSchema, loadConfig } from "../../src/infrastructure/configuration/config"
 import type { RuntimeEvent, RuntimeEventBody } from "../../src/runtime/contracts/events"
@@ -89,14 +97,14 @@ describe("sidebar config", () => {
   test("is off by default with every section in order and a sane width", () => {
     expect(ConfigSchema.parse({}).sidebar).toEqual({
       enabled: false,
-      width: 34,
+      width: 42,
       sections: ["metrics", "files", "processes", "links"],
     })
   })
 
   test("a partial block keeps the other defaults and the section order the user wrote", () => {
     const parsed = ConfigSchema.parse({ sidebar: { enabled: true, sections: ["links", "files", "links"] } })
-    expect(parsed.sidebar).toEqual({ enabled: true, width: 34, sections: ["links", "files"] })
+    expect(parsed.sidebar).toEqual({ enabled: true, width: 42, sections: ["links", "files"] })
   })
 
   test("rejects an out-of-range width, an unknown section and an empty list", () => {
@@ -302,7 +310,13 @@ describe("deriveMetrics", () => {
 
   test("formats time, cost and context tone", () => {
     expect([42, 65, 3725].map(formatElapsed)).toEqual(["42s", "1m 05s", "1h 02m"])
-    expect([0.0123, 0.5, 2.5].map(formatCostUsd)).toEqual(["$0.0123", "$0.5000", "$2.50"])
+    expect([0, 0.004, 0.0123, 0.5, 2.5].map(formatCostUsd)).toEqual([
+      "$0.00",
+      "<$0.01",
+      "$0.01",
+      "$0.50",
+      "$2.50",
+    ])
     expect(contextTone(CONTEXT_WARN_PERCENT - 1)).toBe("muted")
     expect(contextTone(CONTEXT_WARN_PERCENT)).toBe("warning")
     expect(contextTone(CONTEXT_CRITICAL_PERCENT)).toBe("error")
@@ -591,5 +605,95 @@ describe("sidebar links", () => {
       shortcut: "ctrl+g",
       command: "git",
     })
+  })
+})
+
+describe("sidebar visuals", () => {
+  test("a gauge shows any non-zero share and fills only when full", () => {
+    expect(meterCells(0, 10)).toEqual({ filled: 0, empty: 10 })
+    expect(meterCells(0.01, 10)).toEqual({ filled: 1, empty: 9 })
+    expect(meterCells(0.41, 20)).toEqual({ filled: 8, empty: 12 })
+    expect(meterCells(0.99, 10)).toEqual({ filled: 9, empty: 1 })
+    expect(meterCells(1, 10)).toEqual({ filled: 10, empty: 0 })
+    expect(meterCells(Number.NaN, 4)).toEqual({ filled: 0, empty: 4 })
+    expect(meterCells(2, 4)).toEqual({ filled: 4, empty: 0 })
+  })
+
+  test("counts changed files by status, skipping clean directories", () => {
+    const file = (name: string, status?: "modified" | "untracked") => ({
+      name,
+      path: name,
+      kind: "file" as const,
+      children: [],
+      changed: 0,
+      ...(status ? { status } : {}),
+    })
+    const root = {
+      name: "",
+      path: "",
+      kind: "dir" as const,
+      changed: 3,
+      children: [
+        file("a.ts", "modified"),
+        file("b.ts", "untracked"),
+        file("c.ts"),
+        {
+          name: "src",
+          path: "src",
+          kind: "dir" as const,
+          changed: 1,
+          children: [file("src/d.ts", "modified")],
+        },
+      ],
+    }
+    expect(countStatuses(root)).toEqual({ modified: 2, added: 0, deleted: 0, untracked: 1, conflicted: 0 })
+  })
+
+  test("command lines keep their arguments but only the last segment of absolute paths", () => {
+    expect(compactCommand('/home/me/.local/bin/memo mcp -p "/home/me/Área de trabalho/proj"')).toBe(
+      'memo mcp -p "proj"',
+    )
+    expect(compactCommand("/usr/bin/node /srv/mcp/server.mjs --port 3")).toBe("node server.mjs --port 3")
+    expect(compactCommand('/bin/sh "/opt/x/run.sh" /')).toBe('sh "run.sh" /')
+    expect(compactCommand("bun test")).toBe("bun test")
+  })
+
+  test("formats cost to cents, clocks compactly and splits columns evenly", () => {
+    expect([0, 0.004, 0.0123, 0.5, 2.5].map(formatCostUsd)).toEqual([
+      "$0.00",
+      "<$0.01",
+      "$0.01",
+      "$0.50",
+      "$2.50",
+    ])
+    expect([0, 42, 192, 3725].map(formatClock)).toEqual(["0s", "42s", "3m12s", "1h02m"])
+    expect(splitColumns(38, 4)).toEqual([10, 10, 9, 9])
+    expect(splitColumns(5, 0)).toEqual([])
+  })
+
+  test("zombie processes are left out of the tree", () => {
+    const rows = parsePs(
+      [
+        "  PID  PPID     ELAPSED %CPU   RSS COMMAND",
+        "  10     1       00:05  0.0  100 bun test",
+        "  11     1       00:01  0.0    0 [git] <defunct>",
+      ].join("\n"),
+    )
+    expect(buildProcessTree(rows, 1).roots.map((n) => n.pid)).toEqual([10])
+  })
+
+  test("the attached gateway's pid comes from its own live record, nothing else", async () => {
+    const home = mkdtempSync(join(tmpdir(), "zynk-gw-"))
+    try {
+      expect(await gatewayPid({ HERMES_HOME: home })).toBeUndefined()
+      writeFileSync(join(home, "gateway.pid"), JSON.stringify({ pid: process.pid, kind: "hermes-gateway" }))
+      expect(await gatewayPid({ HERMES_HOME: home })).toBe(process.pid)
+      writeFileSync(join(home, "gateway.pid"), JSON.stringify({ pid: process.pid, kind: "something-else" }))
+      expect(await gatewayPid({ HERMES_HOME: home })).toBeUndefined()
+      writeFileSync(join(home, "gateway.pid"), JSON.stringify({ pid: 2 ** 22 + 7, kind: "hermes-gateway" }))
+      expect(await gatewayPid({ HERMES_HOME: home })).toBeUndefined()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

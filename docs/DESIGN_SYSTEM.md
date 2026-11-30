@@ -37,13 +37,14 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 
 ## Sidebar (`src/tui/components/sidebar`)
 
-An optional right-hand column (`Sidebar.tsx`) with four sections, each a `Section` (one-row header plus a clipped body) of `Row`s. Pure logic lives in `src/features/sidebar/`: row allocation (`layout.ts`), metrics (`metrics.ts`), file tree (`file-tree.ts`, `files.ts`), process tree (`processes.ts`), links (`links.ts`).
+An optional right-hand panel (`Sidebar.tsx`, 42 columns by default) on the `surface` background: three stacked sections (metrics, files, processes) and a dock of view chips at the foot. Pure logic lives in `src/features/sidebar/`: row allocation (`layout.ts`), metrics (`metrics.ts`), gauges, counts and formatting (`visual.ts`), file tree (`file-tree.ts`, `files.ts`), process tree (`processes.ts`), links (`links.ts`). `bun run scripts/sidebar-frame.tsx [cols] [rows]` prints it with a scripted turn for design review.
 
-- Structure only: one left rule (`border`, `focus` while the sidebar has the keyboard). The active section title takes a `▸`, the cursor row `→` on a `selection` band, as in the list overlays.
-- Rows are split between sections by `allocateRows`: every section gets its minimum, sections that cannot fit are dropped from the end, fixed-size sections take what they want, and the file tree takes the rest.
-- Metrics use the state colors (`success`, `warning`, `error`, `accent`); context turns `warning` at 65% and `error` at 85%, the same thresholds as the status bar. An unreported value is a muted `–`.
-- File markers: `M` warning, `A` success, `D` error, `?` info, `!` error; a collapsed directory with changes shows `●` in `warning`.
-- A process takes two rows: tree guides plus command, then pid, age, CPU and memory in `subtle`.
+- **Section header:** uppercase title, a hairline rule (`border`, `borderStrong` when active) to the edge and a right-aligned count. The section with the keyboard is brighter and prefixed `› `; the cursor row gets a `selection` band and an accent `▎`.
+- **Rows:** split by `allocateRows`. Metrics and processes ask for exactly the rows their content needs (metrics drops its least important rows first when short); the file tree takes the rest; sections that cannot reach their minimum are dropped from the end.
+- **Metrics:** context as a gauge (`━` filled in the tone of how full the window is, `─` track in `borderStrong`) with the raw figures beneath; tokens `↑ in ↓ out` with the cost right-aligned in `success`; four tiles (bold figure over a `subtle` label: turns, tools, agents, session; a running or unfinished tool tints the tools label); a plan gauge with the item in progress; the last QA run. Context turns `warning` at 65% and `error` at 85%, as in the status bar. An unreported value is a muted `–`, never a zero.
+- **Files:** a change summary (`9 modified · 2 new`, each in its status color) above the tree. Chevrons `▸ ▾` in `subtle`, directories bold, changed files tinted by status with a right-aligned marker (`M` warning, `A` success, `D` error, `?` info, `!` error), dotfiles in `subtle`; a collapsed directory with changes shows `●`.
+- **Processes:** one row per process: compact guides (`├ └ │` in `borderStrong`), the command with absolute paths cut to their last segment, then right-aligned CPU (`warning` from 50%) and resident memory. The selected process adds a row with pid and uptime. Zombies are left out. With the WebSocket attach the root is the gateway recorded in `$HERMES_HOME/gateway.pid`.
+- **Dock:** key chips (` w ` on `elevated` in `accent`, label in `muted`) for Workflow, Git, QA and the process list; chips that do not fit are dropped whole. Below it, key hints that change while the sidebar has focus.
 
 ## Overlays (`src/tui/overlays`)
 

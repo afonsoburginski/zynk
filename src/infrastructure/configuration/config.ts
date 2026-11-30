@@ -11,7 +11,7 @@ export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number]
 
 export const SIDEBAR_WIDTH_MIN = 24
 export const SIDEBAR_WIDTH_MAX = 60
-export const SIDEBAR_WIDTH_DEFAULT = 34
+export const SIDEBAR_WIDTH_DEFAULT = 42
 
 const SidebarSchema = z.object({
   enabled: z.boolean().default(false),

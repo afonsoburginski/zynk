@@ -46,6 +46,8 @@ export interface SessionMetrics {
   /** Subagents the runtime currently reports as running; undefined until a roster was fetched. */
   subagentsRunning?: number
   plan?: { done: number; total: number }
+  /** The plan item the runtime marked in progress, if any. */
+  planCurrent?: string
   qa?: QaSummary
 }
 
@@ -92,6 +94,7 @@ export function deriveMetrics(state: ConversationState, input: MetricsInput = {}
     tools: countTools(state.items),
     subagentsRunning: input.subagents ? input.subagents.filter((n) => isRunning(n.status)).length : undefined,
     plan: plan && { done: plan.done, total: plan.total },
+    planCurrent: state.todos.find((t) => t.status === "in_progress")?.content,
     qa: summarizeQa(input.qa),
   }
 }
@@ -111,11 +114,4 @@ export function formatElapsed(seconds: number): string {
     return `${minutes}m ${String(seconds % SECONDS_PER_MINUTE).padStart(2, "0")}s`
   const hours = Math.floor(seconds / SECONDS_PER_HOUR)
   return `${hours}h ${String(minutes % SECONDS_PER_MINUTE).padStart(2, "0")}m`
-}
-
-/** Below this, a cost needs four decimals to show anything but "$0.00". */
-const FINE_COST_USD = 1
-
-export function formatCostUsd(usd: number): string {
-  return `$${usd.toFixed(usd < FINE_COST_USD ? 4 : 2)}`
 }

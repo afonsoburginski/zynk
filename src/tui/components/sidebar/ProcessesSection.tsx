@@ -1,91 +1,54 @@
 import { useKeyboard } from "@opentui/react"
-import { useEffect, useMemo, useState } from "react"
-import { glyphs } from "../../../design-system/tokens"
+import { useMemo, useState } from "react"
 import { clipText, windowStart } from "../../../features/sidebar/layout"
 import { formatElapsed } from "../../../features/sidebar/metrics"
 import {
   flattenProcessTree,
   formatRss,
-  loadProcessTree,
   type ProcessLine,
   type ProcessTree,
 } from "../../../features/sidebar/processes"
-import { sanitizeTerminalText } from "../../../infrastructure/security/sanitize"
+import { compactCommand } from "../../../features/sidebar/visual"
 import { useTheme } from "../../theme-context"
 import { BODY_INDENT, Row, Section } from "./Section"
 
-/** Processes emit no events, so this is polled; only while the panel is on screen. */
-const PROCESS_REFRESH_MS = 3000
-/** Every process takes two rows: its command, then pid, age, CPU and memory. */
-const ROWS_PER_PROCESS = 2
 const WHEEL_STEP_PROCESSES = 1
+/** Right-aligned figure columns: CPU (`100%`) and resident memory (`1.2G`). */
+const CPU_COLUMNS = 5
+const RSS_COLUMNS = 6
+/** A process using more than this share of one CPU is drawn as busy. */
+const BUSY_CPU_PERCENT = 50
 
-function useProcessTree(rootPid: number | undefined) {
-  const [tree, setTree] = useState<ProcessTree | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    if (rootPid === undefined) return
-    let alive = true
-    let running = false
-    const refresh = () => {
-      if (running) return
-      running = true
-      loadProcessTree(rootPid)
-        .then((next) => {
-          if (!alive) return
-          // Skip the render when nothing changed from "no children": the common idle case.
-          setTree((prev) => (prev && prev.count === 0 && next.count === 0 ? prev : next))
-          setError(null)
-        })
-        .catch((e: unknown) => {
-          if (alive) setError(sanitizeTerminalText(e instanceof Error ? e.message : String(e)))
-        })
-        .finally(() => {
-          running = false
-        })
-    }
-    refresh()
-    const timer = setInterval(refresh, PROCESS_REFRESH_MS)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [rootPid])
-  return { tree, error }
-}
-
-/**
- * Tree guides for a line. Each level is three cells wide, so a child's branch starts under its
- * parent's command: `│  ` where an ancestor continues, blanks where it does not.
- */
-function guideText(line: ProcessLine): { branch: string; continuation: string } {
-  const ancestors = line.guides.map((more) => (more ? `${glyphs.pipe}  ` : "   ")).join("")
-  return {
-    branch: `${ancestors}${line.last ? glyphs.branchLast : glyphs.branch} `,
-    continuation: `${ancestors}${line.last ? "   " : `${glyphs.pipe}  `}`,
-  }
+/** Compact tree guides: `│ ` where an ancestor continues, then `├ ` or `└ ` for the node itself. */
+function guideText(line: ProcessLine): string {
+  return `${line.guides.map((more) => (more ? "│ " : "  ")).join("")}${line.last ? "└ " : "├ "}`
 }
 
 export function ProcessesSection({
   rootPid,
+  tree,
+  error,
   rows,
   width,
   active,
   onSelect,
 }: {
-  /** The gateway's pid; undefined when the runtime is not a local child process. */
+  /** The gateway's pid; undefined when the runtime does not expose one. */
   rootPid: number | undefined
+  tree: ProcessTree | null
+  error: string | null
   rows: number
   width: number
   active: boolean
   onSelect: () => void
 }) {
   const { theme } = useTheme()
-  const { tree, error } = useProcessTree(rootPid)
   const [cursor, setCursor] = useState(0)
   const lines = useMemo(() => (tree ? flattenProcessTree(tree.roots) : []), [tree])
-  const capacity = Math.max(1, Math.floor((rows - 1) / ROWS_PER_PROCESS))
   const current = Math.min(cursor, Math.max(0, lines.length - 1))
+  // The selected process takes a second row for its pid and age.
+  const detailRows = active && lines.length ? 1 : 0
+  const capacity = Math.max(1, rows - 1 - detailRows)
   const start = windowStart(lines.length, current, capacity)
 
   const move = (delta: number) => setCursor(Math.min(lines.length - 1, Math.max(0, current + delta)))
@@ -96,17 +59,20 @@ export function ProcessesSection({
     else if (key.name === "up" || key.sequence === "k") move(-1)
   })
 
-  const textWidth = Math.max(1, width - BODY_INDENT)
+  const totalCpu = lines.reduce((sum, l) => sum + l.node.cpu, 0)
   const meta =
-    rootPid === undefined ? undefined : tree ? `${tree.count}${tree.truncated ? "+" : ""}` : undefined
+    rootPid === undefined || !tree
+      ? undefined
+      : `${tree.count}${tree.truncated ? "+" : ""} · ${totalCpu.toFixed(totalCpu < 10 ? 1 : 0)}% cpu`
   const message = (text: string, color: string) => (
     <text fg={color} wrapMode="none">
-      {clipText(text, textWidth + BODY_INDENT)}
+      {clipText(` ${text}`, width)}
     </text>
   )
+  const commandWidth = Math.max(1, width - BODY_INDENT - CPU_COLUMNS - RSS_COLUMNS)
 
   return (
-    <Section title="Processes" meta={meta} rows={rows} active={active} onSelect={onSelect}>
+    <Section title="Processes" meta={meta} rows={rows} width={width} active={active} onSelect={onSelect}>
       <box
         flexDirection="column"
         flexShrink={0}
@@ -123,30 +89,46 @@ export function ProcessesSection({
               ? message("Reading processes…", theme.subtle)
               : lines.length === 0
                 ? message("No child processes", theme.subtle)
-                : lines.slice(start, start + capacity).map((line, i) => {
+                : lines.slice(start, start + capacity).flatMap((line, i) => {
                     const { node } = line
+                    const index = start + i
+                    const selected = active && index === current
                     const guide = guideText(line)
-                    const detail = `pid ${node.pid} · ${formatElapsed(node.elapsedS)} · ${node.cpu.toFixed(1)}% · ${formatRss(node.rssKb)}`
-                    const selected = active && start + i === current
-                    return (
+                    const busy = node.cpu >= BUSY_CPU_PERCENT
+                    const command = clipText(
+                      compactCommand(node.command),
+                      Math.max(1, commandWidth - guide.length),
+                    )
+                    const row = (
                       <Row
                         key={node.pid}
                         selected={selected}
                         onClick={() => {
                           onSelect()
-                          setCursor(start + i)
+                          setCursor(index)
                         }}
                       >
-                        <box flexDirection="column" flexGrow={1}>
-                          <text fg={theme.fg} wrapMode="none">
-                            {clipText(`${guide.branch}${node.command}`, textWidth)}
-                          </text>
-                          <text fg={theme.subtle} wrapMode="none">
-                            {clipText(`${guide.continuation}${detail}`, textWidth)}
-                          </text>
-                        </box>
+                        <text flexGrow={1} wrapMode="none">
+                          <span fg={theme.borderStrong}>{guide}</span>
+                          <span fg={selected ? theme.fg : theme.muted}>{command}</span>
+                        </text>
+                        <text width={CPU_COLUMNS} fg={busy ? theme.warning : theme.subtle} wrapMode="none">
+                          {`${node.cpu.toFixed(0)}%`.padStart(CPU_COLUMNS)}
+                        </text>
+                        <text width={RSS_COLUMNS} fg={theme.subtle} wrapMode="none">
+                          {formatRss(node.rssKb).padStart(RSS_COLUMNS)}
+                        </text>
                       </Row>
                     )
+                    if (!selected) return [row]
+                    // Detail sits under the command, past this node's own guide.
+                    const pad = " ".repeat(BODY_INDENT + guide.length)
+                    return [
+                      row,
+                      <text key={`${node.pid}-detail`} fg={theme.subtle} wrapMode="none">
+                        {clipText(`${pad}pid ${node.pid} · up ${formatElapsed(node.elapsedS)}`, width)}
+                      </text>,
+                    ]
                   })}
       </box>
     </Section>

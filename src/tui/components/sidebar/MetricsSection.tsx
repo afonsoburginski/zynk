@@ -1,31 +1,25 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { formatTokens } from "../../../design-system/components/primitives"
 import { glyphs, type Theme } from "../../../design-system/tokens"
 import { clipText } from "../../../features/sidebar/layout"
 import {
   ABSENT_VALUE,
   contextTone,
-  formatCostUsd,
-  formatElapsed,
   sessionElapsedSeconds,
   type SessionMetrics,
 } from "../../../features/sidebar/metrics"
+import { formatClock, formatCostUsd, meterCells, splitColumns } from "../../../features/sidebar/visual"
+import { sanitizeTerminalText } from "../../../infrastructure/security/sanitize"
 import { useTheme } from "../../theme-context"
-import { BODY_INDENT, Row, Section } from "./Section"
+import { BODY_INDENT, Meter, Section } from "./Section"
 
 /** The session clock is the only thing here that moves without an event, so it ticks once a second. */
 const ELAPSED_TICK_MS = 1000
-const LABEL_WIDTH = 9
-
-interface Piece {
-  text: string
-  color: string
-}
-
-interface MetricLine {
-  label: string
-  pieces: Piece[]
-}
+/** Width of the label column (`context`, `plan`, `qa`). */
+const LABEL_WIDTH = 8
+/** Room kept right of a gauge for its figure (` 100%`, ` 12/12`). */
+const GAUGE_FIGURE_WIDTH = 6
+const TILE_COUNT = 4
 
 function useNow(): number {
   const [now, setNow] = useState(Date.now())
@@ -36,101 +30,89 @@ function useNow(): number {
   return now
 }
 
-/** Builds the metric rows. A value nobody reported is the absent mark, never a zero. */
-function metricLines(m: SessionMetrics, elapsedS: number | undefined, theme: Theme): MetricLine[] {
-  const absent: Piece[] = [{ text: ABSENT_VALUE, color: theme.subtle }]
-  const tone = { muted: theme.muted, warning: theme.warning, error: theme.error }
+/** One rendered row; lower `priority` rows are dropped first when the section is short of rows. */
+interface Line {
+  key: string
+  priority: number
+  node: ReactNode
+}
 
-  const context: Piece[] = []
-  if (m.contextPercent !== undefined)
-    context.push({ text: `${m.contextPercent}%`, color: tone[contextTone(m.contextPercent)] })
-  if (m.contextUsed !== undefined && m.contextMax !== undefined)
-    context.push({
-      text: `${context.length ? " · " : ""}${formatTokens(m.contextUsed)}/${formatTokens(m.contextMax)}`,
-      color: theme.subtle,
-    })
+function Label({ text }: { text: string }) {
+  const { theme } = useTheme()
+  return (
+    <text width={LABEL_WIDTH} fg={theme.subtle} wrapMode="none">
+      {text}
+    </text>
+  )
+}
 
-  const side = (label: string, value: number | undefined): Piece[] => [
-    { text: `${label} `, color: theme.subtle },
-    value === undefined
-      ? { text: ABSENT_VALUE, color: theme.subtle }
-      : { text: formatTokens(value), color: theme.fg },
-  ]
-  const tokens: Piece[] =
-    m.inputTokens === undefined && m.outputTokens === undefined
-      ? absent
-      : [...side("in", m.inputTokens), { text: " · ", color: theme.subtle }, ...side("out", m.outputTokens)]
+function Absent() {
+  const { theme } = useTheme()
+  return (
+    <text fg={theme.subtle} wrapMode="none">
+      {ABSENT_VALUE}
+    </text>
+  )
+}
 
-  const tools: Piece[] = [
-    { text: `${m.tools.running} running`, color: m.tools.running > 0 ? theme.accent : theme.muted },
-    { text: " · ", color: theme.subtle },
-    { text: `${m.tools.done} done`, color: theme.fg },
-    ...(m.tools.unfinished > 0
-      ? [
-          { text: " · ", color: theme.subtle },
-          { text: `${m.tools.unfinished} unfinished`, color: theme.warning },
-        ]
-      : []),
-  ]
+function toneColor(theme: Theme, percent: number): string {
+  return { muted: theme.accent, warning: theme.warning, error: theme.error }[contextTone(percent)]
+}
 
-  const qa = m.qa
-  const qaPieces: Piece[] = !qa
-    ? absent
-    : qa.active
-      ? [{ text: `running · ${qa.passed}/${qa.ran}`, color: theme.accent }]
-      : qa.failed > 0
-        ? [{ text: `${glyphs.failed} ${qa.failed} failed · ${qa.passed}/${qa.ran}`, color: theme.error }]
-        : qa.ran === 0
-          ? [{ text: "no gates ran", color: theme.muted }]
-          : [{ text: `${glyphs.done} ${qa.passed}/${qa.ran} passed`, color: theme.success }]
+interface Tile {
+  value: string
+  label: string
+  color: string
+  labelColor?: string
+}
 
+function tiles(m: SessionMetrics, elapsedS: number | undefined, theme: Theme): Tile[] {
+  const { running, done, unfinished } = m.tools
+  const tools: Tile =
+    running > 0
+      ? {
+          value: String(done + running),
+          label: `${running} running`,
+          color: theme.accent,
+          labelColor: theme.accent,
+        }
+      : unfinished > 0
+        ? {
+            value: String(done + unfinished),
+            label: `${unfinished} open`,
+            color: theme.fg,
+            labelColor: theme.warning,
+          }
+        : { value: String(done), label: "tools", color: theme.fg }
   return [
-    { label: "context", pieces: context.length ? context : absent },
-    { label: "tokens", pieces: tokens },
+    { value: String(m.turns), label: "turns", color: theme.fg },
+    tools,
     {
-      label: "cost",
-      pieces: m.costUsd === undefined ? absent : [{ text: formatCostUsd(m.costUsd), color: theme.fg }],
-    },
-    { label: "turns", pieces: [{ text: String(m.turns), color: theme.fg }] },
-    { label: "tools", pieces: tools },
-    {
+      value: m.subagentsRunning === undefined ? ABSENT_VALUE : String(m.subagentsRunning),
       label: "agents",
-      pieces:
-        m.subagentsRunning === undefined
-          ? absent
-          : [
-              {
-                text: `${m.subagentsRunning} running`,
-                color: m.subagentsRunning > 0 ? theme.accent : theme.muted,
-              },
-            ],
+      color:
+        m.subagentsRunning === undefined ? theme.subtle : m.subagentsRunning > 0 ? theme.accent : theme.fg,
     },
     {
-      label: "plan",
-      pieces: m.plan ? [{ text: `${m.plan.done}/${m.plan.total} done`, color: theme.fg }] : absent,
-    },
-    {
+      value: elapsedS === undefined ? ABSENT_VALUE : formatClock(elapsedS),
       label: "session",
-      pieces: elapsedS === undefined ? absent : [{ text: formatElapsed(elapsedS), color: theme.fg }],
+      color: elapsedS === undefined ? theme.subtle : theme.fg,
     },
-    { label: "qa", pieces: qaPieces },
   ]
 }
 
-/** Cuts a row's pieces to `max` characters so a long value never wraps into the next row. */
-function clip(pieces: Piece[], max: number): Piece[] {
-  const out: Piece[] = []
-  let left = max
-  for (const piece of pieces) {
-    if (left <= 0) break
-    out.push(piece.text.length <= left ? piece : { ...piece, text: clipText(piece.text, left) })
-    left -= piece.text.length
-  }
-  return out
+/** Rows the metrics section needs to show everything it has, header included. */
+export function metricsRowCount(m: SessionMetrics): number {
+  const header = 1
+  // context, tokens, gap, tile values, tile labels, gap, plan, qa
+  const fixed = 8
+  const contextDetail =
+    m.contextPercent !== undefined && m.contextUsed !== undefined && m.contextMax !== undefined
+  return header + fixed + (contextDetail ? 1 : 0) + (m.plan && m.planCurrent ? 1 : 0)
 }
 
 export function MetricsSection({
-  metrics,
+  metrics: m,
   sessionStartedAt,
   rows,
   width,
@@ -146,31 +128,188 @@ export function MetricsSection({
 }) {
   const { theme } = useTheme()
   const now = useNow()
-  const lines = metricLines(metrics, sessionElapsedSeconds(sessionStartedAt, now), theme)
+  const elapsedS = sessionElapsedSeconds(sessionStartedAt, now)
+  const inner = Math.max(1, width - BODY_INDENT)
+  const gaugeWidth = Math.max(4, inner - LABEL_WIDTH - GAUGE_FIGURE_WIDTH)
+
+  const lines: Line[] = []
+
+  // Context: a gauge in the tone of how full the window is, then the raw figures beneath.
+  if (m.contextPercent === undefined) {
+    lines.push({ key: "context", priority: 9, node: [<Label key="l" text="context" />, <Absent key="a" />] })
+  } else {
+    const cells = meterCells(m.contextPercent / 100, gaugeWidth)
+    const color = toneColor(theme, m.contextPercent)
+    lines.push({
+      key: "context",
+      priority: 9,
+      node: [
+        <Label key="l" text="context" />,
+        <Meter key="m" filled={cells.filled} empty={cells.empty} color={color} />,
+        <text key="v" fg={color} wrapMode="none">
+          {` ${m.contextPercent}%`}
+        </text>,
+      ],
+    })
+    if (m.contextUsed !== undefined && m.contextMax !== undefined)
+      lines.push({
+        key: "context-detail",
+        priority: 2,
+        node: (
+          <text fg={theme.subtle} wrapMode="none">
+            {" ".repeat(LABEL_WIDTH)}
+            {clipText(
+              `${formatTokens(m.contextUsed)} of ${formatTokens(m.contextMax)} tokens`,
+              inner - LABEL_WIDTH,
+            )}
+          </text>
+        ),
+      })
+  }
+
+  // Tokens in and out on the left, cost on the right when the provider reports one.
+  const cost = m.costUsd === undefined ? undefined : formatCostUsd(m.costUsd)
+  const tokensKnown = m.inputTokens !== undefined || m.outputTokens !== undefined
+  const figure = (n: number | undefined) => (n === undefined ? ABSENT_VALUE : formatTokens(n))
+  lines.push({
+    key: "tokens",
+    priority: 8,
+    node: [
+      <Label key="l" text="tokens" />,
+      tokensKnown ? (
+        <text key="v" flexGrow={1} wrapMode="none">
+          <span fg={theme.subtle}>↑ </span>
+          <span fg={theme.fg}>{figure(m.inputTokens)}</span>
+          <span fg={theme.subtle}>{"  ↓ "}</span>
+          <span fg={theme.fg}>{figure(m.outputTokens)}</span>
+        </text>
+      ) : (
+        <text key="v" flexGrow={1} fg={theme.subtle} wrapMode="none">
+          {ABSENT_VALUE}
+        </text>
+      ),
+      <text key="c" fg={cost ? theme.success : theme.subtle} wrapMode="none">
+        {cost ?? `cost ${ABSENT_VALUE}`}
+      </text>,
+    ],
+  })
+
+  // Tiles: big figure over a small label, four across.
+  const widths = splitColumns(inner, TILE_COUNT)
+  const tileList = tiles(m, elapsedS, theme)
+  lines.push({
+    key: "tiles-gap",
+    priority: 1,
+    node: <text wrapMode="none"> </text>,
+  })
+  lines.push({
+    key: "tiles",
+    priority: 7,
+    node: tileList.map((tile, i) => (
+      <text key={tile.label} width={widths[i]} fg={tile.color} wrapMode="none">
+        <strong>{clipText(tile.value, widths[i]! - 1)}</strong>
+      </text>
+    )),
+  })
+  lines.push({
+    key: "tile-labels",
+    priority: 6,
+    node: tileList.map((tile, i) => (
+      <text key={tile.label} width={widths[i]} fg={tile.labelColor ?? theme.subtle} wrapMode="none">
+        {clipText(tile.label, widths[i]! - 1)}
+      </text>
+    )),
+  })
+  lines.push({ key: "plan-gap", priority: 1, node: <text wrapMode="none"> </text> })
+
+  // Plan: progress gauge, then the item in progress.
+  if (!m.plan) {
+    lines.push({ key: "plan", priority: 5, node: [<Label key="l" text="plan" />, <Absent key="a" />] })
+  } else {
+    const done = m.plan.done === m.plan.total
+    const cells = meterCells(m.plan.total ? m.plan.done / m.plan.total : 0, gaugeWidth)
+    lines.push({
+      key: "plan",
+      priority: 5,
+      node: [
+        <Label key="l" text="plan" />,
+        <Meter
+          key="m"
+          filled={cells.filled}
+          empty={cells.empty}
+          color={done ? theme.success : theme.accent}
+        />,
+        <text key="v" fg={done ? theme.success : theme.fg} wrapMode="none">
+          {` ${m.plan.done}/${m.plan.total}`}
+        </text>,
+      ],
+    })
+    if (m.planCurrent)
+      lines.push({
+        key: "plan-current",
+        priority: 3,
+        node: (
+          <text fg={theme.muted} wrapMode="none">
+            <span fg={theme.subtle}>{" ".repeat(LABEL_WIDTH)}</span>
+            <span fg={theme.accent}>{`${glyphs.running} `}</span>
+            {clipText(sanitizeTerminalText(m.planCurrent), inner - LABEL_WIDTH - 2)}
+          </text>
+        ),
+      })
+  }
+
+  // QA: the last gate run, if any.
+  const qa = m.qa
+  lines.push({
+    key: "qa",
+    priority: 4,
+    node: [
+      <Label key="l" text="qa" />,
+      !qa ? (
+        <Absent key="a" />
+      ) : (
+        <text
+          key="v"
+          wrapMode="none"
+          fg={
+            qa.active
+              ? theme.accent
+              : qa.failed > 0
+                ? theme.error
+                : qa.ran === 0
+                  ? theme.muted
+                  : theme.success
+          }
+        >
+          {qa.active
+            ? `${glyphs.running} running ${qa.passed}/${qa.ran}`
+            : qa.failed > 0
+              ? `${glyphs.failed} ${qa.failed} failed · ${qa.passed}/${qa.ran}`
+              : qa.ran === 0
+                ? "no gates ran"
+                : `${glyphs.done} ${qa.passed}/${qa.ran} passed`}
+        </text>
+      ),
+    ],
+  })
+
+  // Keep display order; when rows run short, drop the least important rows first.
   const capacity = Math.max(0, rows - 1)
-  const hidden = Math.max(0, lines.length - capacity)
-  const valueWidth = Math.max(1, width - BODY_INDENT - LABEL_WIDTH)
+  const kept = new Set(
+    [...lines]
+      .sort((a, b) => b.priority - a.priority)
+      .slice(0, capacity)
+      .map((l) => l.key),
+  )
+  const shown = lines.filter((l) => kept.has(l.key))
+  while (shown.length && shown[shown.length - 1]!.key.endsWith("-gap")) shown.pop()
+
   return (
-    <Section
-      title="Metrics"
-      meta={hidden > 0 ? `+${hidden}` : undefined}
-      rows={rows}
-      active={active}
-      onSelect={onSelect}
-    >
-      {lines.slice(0, capacity).map((line) => (
-        <Row key={line.label} selected={false}>
-          <text width={LABEL_WIDTH} fg={theme.subtle} wrapMode="none">
-            {line.label}
-          </text>
-          <text flexGrow={1} wrapMode="none">
-            {clip(line.pieces, valueWidth).map((piece, i) => (
-              <span key={i} fg={piece.color}>
-                {piece.text}
-              </span>
-            ))}
-          </text>
-        </Row>
+    <Section title="Metrics" rows={rows} width={width} active={active} onSelect={onSelect}>
+      {shown.map((line) => (
+        <box key={line.key} flexDirection="row" height={1} flexShrink={0} paddingLeft={BODY_INDENT}>
+          {line.node}
+        </box>
       ))}
     </Section>
   )
