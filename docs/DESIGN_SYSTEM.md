@@ -35,6 +35,16 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 - `ActivityLine`: visible only while a turn runs. Shows the current action, elapsed time, tool count and how to interrupt.
 - `StatusBar`: two lines under the composer. One for context (connection dot, model, context %, cwd, branch), one for keyboard hints that change while a turn runs.
 
+## Sidebar (`src/tui/components/sidebar`)
+
+An optional right-hand column (`Sidebar.tsx`) with four sections, each a `Section` (one-row header plus a clipped body) of `Row`s. Pure logic lives in `src/features/sidebar/`: row allocation (`layout.ts`), metrics (`metrics.ts`), file tree (`file-tree.ts`, `files.ts`), process tree (`processes.ts`), links (`links.ts`).
+
+- Structure only: one left rule (`border`, `focus` while the sidebar has the keyboard). The active section title takes a `▸`, the cursor row `→` on a `selection` band, as in the list overlays.
+- Rows are split between sections by `allocateRows`: every section gets its minimum, sections that cannot fit are dropped from the end, fixed-size sections take what they want, and the file tree takes the rest.
+- Metrics use the state colors (`success`, `warning`, `error`, `accent`); context turns `warning` at 65% and `error` at 85%, the same thresholds as the status bar. An unreported value is a muted `–`.
+- File markers: `M` warning, `A` success, `D` error, `?` info, `!` error; a collapsed directory with changes shows `●` in `warning`.
+- A process takes two rows: tree guides plus command, then pid, age, CPU and memory in `subtle`.
+
 ## Overlays (`src/tui/overlays`)
 
 `ListOverlay` (searchable list for commands, sessions, themes), `PermissionDialog` (inline panel with a left accent rule), `HelpOverlay`.
@@ -47,4 +57,4 @@ Semantic roles only: `bg`, `surface`, `elevated`, `fg`, `muted`, `subtle`, `acce
 
 ## Not built yet
 
-VirtualList, TreeView, Table, Tabs, Toast, WorkflowGraph, AgentTree, DiffViewer screen, QA components.
+VirtualList, a generic TreeView (the sidebar's file and process trees are specific), Table, Tabs, Toast, DiffViewer screen.

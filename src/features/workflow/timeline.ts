@@ -87,7 +87,7 @@ export interface GanttLayout {
   spanS: number
 }
 
-const isRunning = (status: string) => status === "running" || status === "queued"
+export const isRunning = (status: string) => status === "running" || status === "queued"
 
 /**
  * Lays subagents on a shared time axis. A bar spans a reported duration, or for a running agent

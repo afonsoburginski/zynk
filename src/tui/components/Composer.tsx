@@ -27,6 +27,8 @@ export interface ComposerProps {
   placeholder: string
   width: number
   prefill?: { text: string; nonce: number }
+  /** Text to add at the cursor (a file reference from the sidebar); a new nonce inserts it again. */
+  insertion?: { text: string; nonce: number }
   /** Hermes paste-collapse limits from the user's config; undefined uses Hermes defaults. */
   pasteLimits?: PasteLimits
   /** Tallest the input may grow before it scrolls internally. */
@@ -86,6 +88,15 @@ export function Composer(props: ComposerProps) {
       setText(props.prefill.text)
     }
   }, [props.prefill?.nonce])
+
+  useEffect(() => {
+    const input = ref.current
+    if (!props.insertion || !input) return
+    const before = input.plainText.slice(0, input.cursorOffset)
+    const lead = before && !/\s$/.test(before) ? " " : ""
+    input.insertText(`${lead}${props.insertion.text} `)
+    setText(input.plainText)
+  }, [props.insertion?.nonce])
 
   const suggestions: Suggestion[] = useMemo(() => {
     if (dismissed) return []

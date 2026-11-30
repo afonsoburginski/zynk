@@ -5,7 +5,14 @@ import { join } from "node:path"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { motion } from "../design-system/tokens"
 import { themes } from "../design-system/themes"
-import { buildPalette, resolveSlash, type AppCommand, type PaletteEntry } from "../features/commands/registry"
+import {
+  APP_COMMANDS,
+  buildPalette,
+  resolveSlash,
+  type AppCommand,
+  type AppCommandId,
+  type PaletteEntry,
+} from "../features/commands/registry"
 import {
   appendHistory,
   loadHistory,
@@ -14,7 +21,7 @@ import {
 } from "../features/composer/history"
 import { conversationReducer, initialConversation } from "../features/conversation/store"
 import { transcriptToMarkdown } from "../features/conversation/export"
-import type { ZynkConfig } from "../infrastructure/configuration/config"
+import type { SidebarConfig, ZynkConfig } from "../infrastructure/configuration/config"
 import type { Logger } from "../infrastructure/logging/logger"
 import type { RuntimeEvent, UserRequest, UserResponse } from "../runtime/contracts/events"
 import type {
@@ -28,6 +35,7 @@ import { ActivityLine, StatusBar } from "./components/StatusBar"
 import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
 import { PlanPanel } from "./components/PlanPanel"
+import { Sidebar } from "./components/sidebar/Sidebar"
 import { InlineMark } from "../design-system/brand"
 import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
@@ -49,6 +57,8 @@ import { GitView } from "./overlays/GitView"
 import { detectGates } from "../features/qa/detect"
 import { fixPrompt, runQa, type QaRun } from "../features/qa/runner"
 import { toEpochSeconds, type SubagentNode } from "../features/workflow/timeline"
+import { mentionFor } from "../features/sidebar/file-tree"
+import { MIN_TRANSCRIPT_COLUMNS, sidebarFits } from "../features/sidebar/layout"
 
 type Overlay =
   | "palette"
@@ -77,6 +87,8 @@ export interface AppProps {
   configPath: string
   configWarnings: string[]
   onThemeChange: (name: string) => void
+  /** Persists the sidebar settings (enabled, width, sections) to the Zynk config. */
+  onSidebarChange: (sidebar: SidebarConfig) => void
   onExit: () => void
   installInfo: string
   /** Fixes the welcome tip; tests pass a constant so frames are deterministic. */
@@ -119,6 +131,10 @@ export function App(props: AppProps) {
   const [toolCursor, setToolCursor] = useState<string | undefined>(undefined)
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | undefined>()
   const [fatal, setFatal] = useState<string | null>(null)
+  const [sidebar, setSidebar] = useState<SidebarConfig>(props.config.sidebar)
+  const [sidebarFocused, setSidebarFocused] = useState(false)
+  const [insertion, setInsertion] = useState<{ text: string; nonce: number } | undefined>()
+  const [sessionStartedAt, setSessionStartedAt] = useState<number | undefined>(undefined)
   const history = useMemo(() => loadHistory(), [])
   const scrollRef = useRef<ScrollBoxRenderable>(null)
   const sessionRef = useRef<string | undefined>(undefined)
@@ -201,6 +217,52 @@ export function App(props: AppProps) {
     }
   }, [])
 
+  useEffect(() => {
+    if (state.sessionId) setSessionStartedAt(Date.now())
+  }, [state.sessionId])
+
+  const sidebarVisible = sidebar.enabled && sidebarFits(width, sidebar.width)
+  const sidebarHasFocus = sidebarFocused && sidebarVisible
+  const mainWidth = sidebarVisible ? width - sidebar.width : width
+
+  // Resizing below the minimum hides the sidebar; it must not come back already holding the keyboard.
+  useEffect(() => {
+    if (!sidebarVisible) setSidebarFocused(false)
+  }, [sidebarVisible])
+
+  const narrowNotice = () =>
+    notice(
+      "info",
+      `The sidebar needs ${sidebar.width + MIN_TRANSCRIPT_COLUMNS} columns; it appears when the terminal is wider.`,
+    )
+
+  const setSidebarEnabled = (enabled: boolean) => {
+    const next = { ...sidebar, enabled }
+    setSidebar(next)
+    props.onSidebarChange(next)
+    if (!enabled) setSidebarFocused(false)
+    else if (!sidebarFits(width, next.width)) narrowNotice()
+  }
+
+  const focusSidebar = () => {
+    if (!sidebar.enabled) setSidebarEnabled(true)
+    else if (!sidebarVisible) narrowNotice()
+    if (!sidebarFits(width, sidebar.width)) return
+    setToolCursor(undefined)
+    setSidebarFocused(true)
+  }
+
+  const insertPath = (path: string) => {
+    setInsertion({ text: mentionFor(path), nonce: Date.now() })
+    setSidebarFocused(false)
+  }
+
+  const openFromSidebar = (id: AppCommandId) => {
+    const command = APP_COMMANDS.find((c) => c.id === id)
+    setSidebarFocused(false)
+    if (command) void runAppCommand(command, "")
+  }
+
   const respond = (response: UserResponse) => {
     setRequests(([head, ...rest]) => {
       head?.resolve(response)
@@ -243,6 +305,12 @@ export function App(props: AppProps) {
       }
       case "git":
         return setOverlay("git")
+      case "sidebar": {
+        const arg = args.trim().toLowerCase()
+        if (arg && arg !== "on" && arg !== "off" && arg !== "toggle")
+          return notice("warn", "Usage: /sidebar [on|off]")
+        return setSidebarEnabled(arg === "on" ? true : arg === "off" ? false : !sidebar.enabled)
+      }
       case "qa":
         setOverlay("qa")
         if (!qaRun || qaRun.done) startQa()
@@ -529,6 +597,10 @@ export function App(props: AppProps) {
     }
     if (overlay || requests.length > 0) return
     if (key.name === "escape") {
+      if (sidebarHasFocus) {
+        key.preventDefault()
+        return setSidebarFocused(false)
+      }
       if (toolCursor) return setToolCursor(undefined)
       if (state.phase !== "idle") {
         key.preventDefault()
@@ -543,6 +615,14 @@ export function App(props: AppProps) {
     if (key.ctrl && key.name === "g") {
       key.preventDefault()
       return setOverlay("git")
+    }
+    if (key.ctrl && key.name === "b") {
+      key.preventDefault()
+      return setSidebarEnabled(!sidebar.enabled)
+    }
+    if (key.ctrl && key.name === "l") {
+      key.preventDefault()
+      return focusSidebar()
     }
     if (key.ctrl && key.name === "k") {
       key.preventDefault()
@@ -560,6 +640,7 @@ export function App(props: AppProps) {
     }
     if (key.ctrl && key.name === "t") {
       key.preventDefault()
+      setSidebarFocused(false)
       return setToolCursor(toolCursor ? undefined : tools[tools.length - 1]?.id)
     }
     if (toolCursor) {
@@ -623,95 +704,119 @@ export function App(props: AppProps) {
   }))
 
   const activeRequest = requests[0]?.request
-  const composerFocused = !overlay && !activeRequest && !toolCursor && connection !== "offline"
+  const composerFocused =
+    !overlay && !activeRequest && !toolCursor && !sidebarHasFocus && connection !== "offline"
 
   const empty = null
 
   return (
-    <box flexDirection="column" width={width} height={height} backgroundColor={theme.bg}>
-      <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
-        <text flexGrow={1}>
-          {state.items.length > 0 ? <InlineMark /> : null}
-          {state.title ? <span fg={theme.subtle}>{`  /  `}</span> : null}
-          {state.title ? <span fg={theme.muted}>{state.title}</span> : null}
-        </text>
-        {toolCursor ? <text fg={theme.accent}>tool select · enter toggle · esc done</text> : null}
-      </box>
-      <Transcript
-        ref={scrollRef}
-        state={state}
-        expanded={expanded}
-        selectedTool={toolCursor}
-        width={width}
-        intro={
-          <Welcome
-            version={props.version}
-            connection={connection}
-            info={state.info}
-            cwd={props.cwd}
-            commandCount={palette.filter((p) => p.scope === "runtime" && !p.skill).length}
-            skillCount={palette.filter((p) => p.scope === "runtime" && p.skill).length}
-            recent={recent}
-            width={width}
-            height={height}
-            animate={state.items.length === 0 && props.config.motion !== "reduced"}
-            busy={state.phase !== "idle"}
-            markStyle={props.config.mark}
-            tipSeed={props.tipSeed}
-          />
-        }
-        empty={empty}
-      />
-      {fatal ? (
-        <box paddingLeft={2} flexShrink={0}>
-          <text fg={theme.error}>{`✗ ${fatal}  ·  see ${props.logger.path}`}</text>
+    <box flexDirection="row" width={width} height={height} backgroundColor={theme.bg}>
+      <box flexDirection="column" width={mainWidth} height={height} flexShrink={0}>
+        <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
+          <text flexGrow={1}>
+            {state.items.length > 0 ? <InlineMark /> : null}
+            {state.title ? <span fg={theme.subtle}>{`  /  `}</span> : null}
+            {state.title ? <span fg={theme.muted}>{state.title}</span> : null}
+          </text>
+          {toolCursor ? <text fg={theme.accent}>tool select · enter toggle · esc done</text> : null}
         </box>
-      ) : null}
-      <PlanPanel todos={state.todos} width={width} />
-      <ActivityLine
-        state={state}
-        pendingApproval={activeRequest?.kind === "approval"}
-        onStop={() => void interrupt()}
-      />
-      {activeRequest ? (
-        <PermissionDialog
-          key={activeRequest.requestId}
-          request={activeRequest}
-          onRespond={respond}
-          width={width}
+        <Transcript
+          ref={scrollRef}
+          state={state}
+          expanded={expanded}
+          selectedTool={toolCursor}
+          width={mainWidth}
+          intro={
+            <Welcome
+              version={props.version}
+              connection={connection}
+              info={state.info}
+              cwd={props.cwd}
+              commandCount={palette.filter((p) => p.scope === "runtime" && !p.skill).length}
+              skillCount={palette.filter((p) => p.scope === "runtime" && p.skill).length}
+              recent={recent}
+              width={mainWidth}
+              height={height}
+              animate={state.items.length === 0 && props.config.motion !== "reduced"}
+              busy={state.phase !== "idle"}
+              markStyle={props.config.mark}
+              tipSeed={props.tipSeed}
+            />
+          }
+          empty={empty}
+        />
+        {fatal ? (
+          <box paddingLeft={2} flexShrink={0}>
+            <text fg={theme.error}>{`✗ ${fatal}  ·  see ${props.logger.path}`}</text>
+          </box>
+        ) : null}
+        <PlanPanel todos={state.todos} width={mainWidth} />
+        <ActivityLine
+          state={state}
+          pendingApproval={activeRequest?.kind === "approval"}
+          onStop={() => void interrupt()}
+        />
+        {activeRequest ? (
+          <PermissionDialog
+            key={activeRequest.requestId}
+            request={activeRequest}
+            onRespond={respond}
+            width={mainWidth}
+          />
+        ) : null}
+        <Composer
+          focused={composerFocused}
+          busy={state.phase !== "idle"}
+          palette={palette}
+          history={history}
+          completePath={(word) =>
+            sessionRef.current ? runtime.completePath(word, sessionRef.current) : Promise.resolve([])
+          }
+          onSubmit={(text) => void submit(text)}
+          onHistoryPush={appendHistory}
+          placeholder={
+            state.phase !== "idle"
+              ? props.config.busyInput === "steer"
+                ? "Add to the running task · /queue run after · /now redirect · esc stop"
+                : props.config.busyInput === "queue"
+                  ? "Queue a follow-up · /now redirect · esc stop"
+                  : "Redirect the running task · /queue run after · esc stop"
+              : "Message Hermes — / commands, @ files"
+          }
+          width={mainWidth}
+          prefill={prefill}
+          insertion={insertion}
+          pasteLimits={pasteLimits}
+          maxRows={Math.max(3, Math.floor(height * 0.4))}
+        />
+        <StatusBar
+          state={state}
+          config={props.config}
+          connection={connection}
+          width={mainWidth}
+          busy={state.phase !== "idle"}
+        />
+      </box>
+      {sidebarVisible ? (
+        <Sidebar
+          state={state}
+          config={sidebar}
+          width={sidebar.width}
+          height={height}
+          focused={sidebarHasFocus}
+          cwd={props.cwd}
+          processId={runtime.processId?.()}
+          sessionStartedAt={sessionStartedAt}
+          qaRun={qaRun}
+          loadSubagents={loadSubagents}
+          onFocusRequest={() => {
+            setToolCursor(undefined)
+            setSidebarFocused(true)
+          }}
+          onInsertPath={insertPath}
+          onOpen={openFromSidebar}
         />
       ) : null}
-      <Composer
-        focused={composerFocused}
-        busy={state.phase !== "idle"}
-        palette={palette}
-        history={history}
-        completePath={(word) =>
-          sessionRef.current ? runtime.completePath(word, sessionRef.current) : Promise.resolve([])
-        }
-        onSubmit={(text) => void submit(text)}
-        onHistoryPush={appendHistory}
-        placeholder={
-          state.phase !== "idle"
-            ? props.config.busyInput === "steer"
-              ? "Add to the running task · /queue run after · /now redirect · esc stop"
-              : props.config.busyInput === "queue"
-                ? "Queue a follow-up · /now redirect · esc stop"
-                : "Redirect the running task · /queue run after · esc stop"
-            : "Message Hermes — / commands, @ files"
-        }
-        width={width}
-        prefill={prefill}
-        pasteLimits={pasteLimits}
-        maxRows={Math.max(3, Math.floor(height * 0.4))}
-      />
-      <StatusBar
-        state={state}
-        config={props.config}
-        connection={connection}
-        width={width}
-        busy={state.phase !== "idle"}
-      />
 
       {overlay === "palette" ? (
         <ListOverlay

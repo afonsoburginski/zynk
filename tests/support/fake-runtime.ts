@@ -24,6 +24,12 @@ export class FakeRuntime implements AgentRuntime {
   submitted: string[] = []
   interrupted = 0
   script: RuntimeEventBody[] = []
+  /** Local process id the sidebar lists descendants of; unset means the runtime exposes none. */
+  pid: number | undefined
+
+  processId() {
+    return this.pid
+  }
 
   async start(): Promise<RuntimeCapabilities> {
     return {

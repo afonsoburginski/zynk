@@ -20,6 +20,7 @@ Status legend: ✓ done and verified · ◐ partial · ○ not started.
 ## Phase 2 — Conversational experience ◐
 
 - ✓ Transcript, Markdown, tool rows, inline diffs, composer, history, `/` and `@` suggestions, session picker, palette, approvals, status bar, headless.
+- ✓ Optional sidebar (Ctrl+B, `/sidebar`): session metrics, git-aware file tree with `@path` insertion, gateway process tree, shortcuts to Workflow, Git and QA.
 - ○ Transcript windowing, history search, export formats beyond Markdown, persistent drafts, editing queued prompts.
 - ○ Native model picker (today `/model` passes through to Hermes).
 - ○ Execution modes (Ask/Plan/Agent) enforced through Hermes toolsets/approval modes. Requires verifying which gateway methods change toolsets and approval mode per session.

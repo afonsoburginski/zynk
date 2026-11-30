@@ -17,7 +17,7 @@
 
 ## Layers
 
-- **Contracts** (`src/runtime/contracts`): `AgentRuntime`, `RuntimeCapabilities`, normalized `RuntimeEvent` (with `sessionId`, monotonic `seq`, timestamp and `origin: runtime | app`), and `UserRequest`/`UserResponse` for questions the agent asks.
+- **Contracts** (`src/runtime/contracts`): `AgentRuntime` (optionally `processId()`, the backend's local OS process id, which the sidebar's process tree starts from), `RuntimeCapabilities`, normalized `RuntimeEvent` (with `sessionId`, monotonic `seq`, timestamp and `origin: runtime | app`), and `UserRequest`/`UserResponse` for questions the agent asks.
 - **Hermes adapter** (`src/runtime/adapters/hermes`):
   - `json-rpc-peer.ts` — bidirectional newline-delimited JSON-RPC. Integer ids for client calls, string ids (`srq-…`) for server requests. The reader never awaits handlers inline, so an unanswered approval cannot block event delivery.
   - `wire.ts` — permissive Zod schemas for the subset of the wire Zynk consumes and the `USED_*` lists checked by the contract test.
@@ -26,6 +26,7 @@
   - `locate.ts` — finds the Hermes root and interpreter by reading the `hermes` launcher.
 - **Features** (`src/features`): pure state. `conversationReducer` builds the transcript from runtime events; `registry.ts` merges Zynk and Hermes commands with collision handling and fuzzy ranking.
 - **TUI** (`src/tui`): React on OpenTUI. `App` owns runtime wiring, an event queue flushed every 33 ms (one render per batch), the request queue and overlays.
+- **Sidebar** (`src/features/sidebar` for logic, `src/tui/components/sidebar` for views): metrics derived from conversation state, a git-aware file tree from `git ls-files` and `git status`, and the gateway's process tree from `ps`. No gateway method or event was added; subagent counts reuse `subagent.list`.
 - **Headless** (`src/headless`): same adapter, no renderer; emits text, a final JSON object, or JSONL events.
 
 ## Event flow

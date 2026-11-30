@@ -48,6 +48,15 @@ export async function startTui(options: StartOptions): Promise<number> {
   function Root() {
     const [config, setConfig] = useState<ZynkConfig>(loaded.config)
     const theme = resolveTheme(config.theme)
+    const update = (patch: Partial<ZynkConfig>) => {
+      const next = { ...config, ...patch }
+      setConfig(next)
+      try {
+        saveConfig(next, loaded.path)
+      } catch (error) {
+        options.logger.write(`[config] save failed: ${String(error)}`)
+      }
+    }
     return (
       <ThemeProvider theme={theme}>
         <App
@@ -62,15 +71,8 @@ export async function startTui(options: StartOptions): Promise<number> {
           installInfo={install}
           loopStats={monitor.stats}
           onExit={() => void exit()}
-          onThemeChange={(name) => {
-            const next = { ...config, theme: name }
-            setConfig(next)
-            try {
-              saveConfig(next, loaded.path)
-            } catch (error) {
-              options.logger.write(`[config] save failed: ${String(error)}`)
-            }
-          }}
+          onThemeChange={(name) => update({ theme: name })}
+          onSidebarChange={(sidebar) => update({ sidebar })}
         />
       </ThemeProvider>
     )

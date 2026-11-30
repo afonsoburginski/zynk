@@ -5,6 +5,7 @@ import { describeTool } from "../../features/conversation/tool-labels"
 import { glyphs } from "../../design-system/tokens"
 import type { ConversationState } from "../../features/conversation/store"
 import { turnActivity } from "../../features/conversation/store"
+import { contextTone } from "../../features/sidebar/metrics"
 import type { ZynkConfig } from "../../infrastructure/configuration/config"
 import { useTheme } from "../theme-context"
 
@@ -123,7 +124,7 @@ export function StatusBar({
       case "context": {
         const pct = usage?.contextPercent
         if (pct !== undefined) {
-          const color = pct >= 85 ? theme.error : pct >= 65 ? theme.warning : theme.muted
+          const color = { muted: theme.muted, warning: theme.warning, error: theme.error }[contextTone(pct)]
           parts.push({ text: `context ${pct}%`, color })
         }
         break
@@ -165,6 +166,7 @@ export function StatusBar({
         ["ctrl+r", "sessions"],
         ["ctrl+k", "palette"],
         ["f1", "help"],
+        ["ctrl+b", "sidebar"],
       ]
   let used = 0
   const fitting = hints.filter(([k, l]) => (used += k.length + l.length + 6) <= width - 6)

@@ -17,6 +17,7 @@ export type AppCommandId =
   | "queue"
   | "now"
   | "git"
+  | "sidebar"
 
 export interface AppCommand {
   id: AppCommandId
@@ -57,6 +58,12 @@ export const APP_COMMANDS: AppCommand[] = [
     name: "git",
     aliases: ["review", "changes", "prs", "ci", "gh"],
     description: "Changes and diffs, pull requests and Actions runs (ctrl+g)",
+  },
+  {
+    id: "sidebar",
+    name: "sidebar",
+    aliases: ["panel"],
+    description: "Toggle the sidebar: metrics, files, processes (ctrl+b); /sidebar on|off",
   },
   { id: "sessions", name: "sessions", aliases: ["resume"], description: "Browse and resume past sessions" },
   { id: "clear", name: "clear", aliases: [], description: "Clear the visible transcript (history is kept)" },

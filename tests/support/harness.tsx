@@ -1,6 +1,6 @@
 import { testRender } from "@opentui/react/test-utils"
 import { resolveTheme } from "../../src/design-system/themes"
-import { ConfigSchema } from "../../src/infrastructure/configuration/config"
+import { ConfigSchema, type SidebarConfig } from "../../src/infrastructure/configuration/config"
 import type { AgentRuntime } from "../../src/runtime/contracts/runtime"
 import { App } from "../../src/tui/App"
 import { ThemeProvider } from "../../src/tui/theme-context"
@@ -13,9 +13,17 @@ console.error = (...args: unknown[]) => {
 
 export async function renderApp(
   runtime: AgentRuntime,
-  opts: { width?: number; height?: number; cwd?: string } = {},
+  opts: {
+    width?: number
+    height?: number
+    cwd?: string
+    /** Sidebar settings as a user would write them in the config file. */
+    sidebar?: Partial<SidebarConfig>
+    /** Called with every sidebar setting the app asks to persist. */
+    onSidebarChange?: (sidebar: SidebarConfig) => void
+  } = {},
 ) {
-  const config = ConfigSchema.parse({})
+  const config = ConfigSchema.parse(opts.sidebar ? { sidebar: opts.sidebar } : {})
   const setup = await testRender(
     <ThemeProvider theme={resolveTheme("graphite")}>
       <App
@@ -29,6 +37,7 @@ export async function renderApp(
         installInfo="test runtime"
         tipSeed={0}
         onThemeChange={() => {}}
+        onSidebarChange={opts.onSidebarChange ?? (() => {})}
         onExit={() => {}}
       />
     </ThemeProvider>,

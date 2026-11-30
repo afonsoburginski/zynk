@@ -67,6 +67,11 @@ export interface AgentRuntime {
   readonly name: string
   start(): Promise<RuntimeCapabilities>
   stop(): Promise<void>
+  /**
+   * OS process id of the backend when it runs as a local child process. The sidebar lists that
+   * process's descendants; a runtime that is remote or in-process omits it or returns undefined.
+   */
+  processId?(): number | undefined
   onEvent(listener: (event: RuntimeEvent) => void): () => void
   onRequest(handler: (request: UserRequest) => Promise<UserResponse>): void
   onExit(listener: (reason: string) => void): () => void

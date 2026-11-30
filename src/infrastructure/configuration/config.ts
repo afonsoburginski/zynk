@@ -5,6 +5,27 @@ import { z } from "zod"
 
 export const CONFIG_VERSION = 1
 
+/** Sections the sidebar can show; `sidebar.sections` lists the visible ones in display order. */
+export const SIDEBAR_SECTIONS = ["metrics", "files", "processes", "links"] as const
+export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number]
+
+export const SIDEBAR_WIDTH_MIN = 24
+export const SIDEBAR_WIDTH_MAX = 60
+export const SIDEBAR_WIDTH_DEFAULT = 34
+
+const SidebarSchema = z.object({
+  enabled: z.boolean().default(false),
+  width: z.number().int().min(SIDEBAR_WIDTH_MIN).max(SIDEBAR_WIDTH_MAX).default(SIDEBAR_WIDTH_DEFAULT),
+  sections: z
+    .array(z.enum(SIDEBAR_SECTIONS))
+    .min(1)
+    .default([...SIDEBAR_SECTIONS])
+    // A repeated section would mount two copies that fight over the same keys.
+    .transform((sections) => [...new Set(sections)]),
+})
+
+export type SidebarConfig = z.infer<typeof SidebarSchema>
+
 export const ConfigSchema = z.object({
   version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
   theme: z.string().default("graphite"),
@@ -29,6 +50,12 @@ export const ConfigSchema = z.object({
         .default(["model", "context", "cwd", "branch"]),
     })
     .default({ items: ["model", "context", "cwd", "branch"] }),
+  /** Optional right-hand panel: metrics, file tree, process tree and shortcuts. Off by default. */
+  sidebar: SidebarSchema.default({
+    enabled: false,
+    width: SIDEBAR_WIDTH_DEFAULT,
+    sections: [...SIDEBAR_SECTIONS],
+  }),
 })
 
 export type ZynkConfig = z.infer<typeof ConfigSchema>
