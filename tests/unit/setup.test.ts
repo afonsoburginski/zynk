@@ -145,6 +145,11 @@ describe("updates", () => {
     expect(
       updateAvailable("→ Selected release available: stable v0.23.5\n  Run `hermes update` to install it."),
     ).toBe(true)
+    expect(
+      updateAvailable(
+        "⚕ Update available: 31818 commits behind origin/main.\n  Run 'hermes update' to install.",
+      ),
+    ).toBe(true)
     expect(updateAvailable("→ Already up to date")).toBe(false)
   })
 

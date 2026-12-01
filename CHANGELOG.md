@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `zynk setup` and the update notice see a Hermes on the `main` channel as stale. Its `hermes update --check` reports "Update available: N commits behind origin/main" and quotes the command with apostrophes, which the previous match missed, so setup said "Nothing to do" on an install 31818 commits behind.
+
 ## 0.2.0 - 2026-12-01
 
 First public release.

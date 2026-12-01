@@ -8,9 +8,10 @@ export const HERMES_INSTALL_URL = "https://hermes-agent.nousresearch.com/install
 /** `hermes update --check` contacts the release channel; a slow network must not hang setup. */
 const UPDATE_CHECK_TIMEOUT_MS = 45_000
 
-/** `hermes update --check` prints "... release available ..." when there is something to install. */
+/** `hermes update --check` says "release available" on a release channel and "Update available: N commits
+ * behind" on the `main` channel, each followed by a "Run 'hermes update'" line with varying quoting. */
 export const updateAvailable = (output: string): boolean =>
-  /release available|run `?hermes update/i.test(output)
+  /release available|update available|run ['"`]?hermes update/i.test(output)
 
 /** The installer puts `hermes` in ~/.local/bin, which this process's PATH may not hold yet. */
 function ensureLocalBinOnPath(ctx: SetupContext): void {
