@@ -31,10 +31,12 @@ jobs:
           npm pack
           BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g "$PWD/zynk-$(node -p "require('./package.json').version").tgz"
           "$RUNNER_TEMP/bun-global/bin/zynk" --version
-      - name: Publish to npm (skipped when this version is already there)
+      - name: Publish to npm (skipped without NPM_TOKEN or when this version is already there)
         run: |
           VERSION="$(node -p "require('./package.json').version")"
-          if npm view "zynk@$VERSION" version >/dev/null 2>&1; then
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "No NPM_TOKEN secret: skipping npm; the GitHub release below still ships this version"
+          elif npm view "zynk@$VERSION" version >/dev/null 2>&1; then
             echo "zynk@$VERSION is already on npm"
           else
             npm publish --provenance --access public
