@@ -23,7 +23,7 @@ import {
 import { summarizeQa } from "../features/sidebar/metrics"
 import { useRuntimeRoster } from "./use-runtime-roster"
 import { isRunning } from "../features/workflow/timeline"
-import type { ActivityItem } from "../features/sidebar/activity"
+import { compactTailLine, type ActivityItem } from "../features/sidebar/activity"
 import type { ChangedFile } from "../features/sidebar/changes"
 import { transcriptToMarkdown } from "../features/conversation/export"
 import type { SidebarConfig, ZynkConfig } from "../infrastructure/configuration/config"
@@ -527,7 +527,7 @@ export function App(props: AppProps) {
     const sid = sessionRef.current
     if (item.kind === "process" && item.targetId) return state.processes[item.targetId]?.outputTail
     if (item.kind === "subagent" && item.targetId && sid && runtime.tailSubagent)
-      return (await runtime.tailSubagent(sid, item.targetId)).text
+      return (await runtime.tailSubagent(sid, item.targetId)).text.split("\n").map(compactTailLine).join("\n")
     return undefined
   }
   const [gitFocus, setGitFocus] = useState<string | undefined>(undefined)
@@ -819,6 +819,12 @@ export function App(props: AppProps) {
           onConfigChange={(next) => {
             setSidebar(next)
             props.onSidebarChange(next)
+          }}
+          terminalWidth={width}
+          onResize={(next, persist) => {
+            const updated = { ...sidebar, width: next }
+            setSidebar(updated)
+            if (persist) props.onSidebarChange(updated)
           }}
           onOpen={openFromSidebar}
         />

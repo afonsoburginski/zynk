@@ -107,7 +107,8 @@ describe("sidebar config", () => {
     const parsed = ConfigSchema.parse({
       sidebar: { sections: ["metrics", "files", "processes", "links"], collapsed: ["files"] },
     })
-    expect(parsed.sidebar.sections).toEqual(["session", "changes", "activity", "links"])
+    // The old default order becomes today's default order.
+    expect(parsed.sidebar.sections).toEqual(["activity", "changes", "session", "links"])
     expect(parsed.sidebar.collapsed).toEqual(["changes"])
   })
 

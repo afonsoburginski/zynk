@@ -37,6 +37,18 @@ export interface Activity {
   lastEndedAt?: number
 }
 
+/**
+ * One line of a subagent's transcript tail for a narrow panel: Hermes prints
+ * `10:50:41 tool      | -> terminal ...`; the clock and the column padding go, the content stays.
+ */
+export function compactTailLine(line: string): string {
+  return line
+    .replace(/^\d{2}:\d{2}:\d{2}\s+/, "")
+    .replace(/\s+\|\s+/, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+}
+
 export interface ActivityInput {
   now: number
   qa?: QaRun | null

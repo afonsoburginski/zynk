@@ -6,6 +6,15 @@ import type { SidebarSection } from "../../infrastructure/configuration/config"
  */
 export const MIN_TRANSCRIPT_COLUMNS = 60
 
+/**
+ * A sidebar width inside the configured bounds that still leaves the transcript its minimum, for a
+ * width asked by dragging the border or pressing `[` / `]`.
+ */
+export function clampSidebarWidth(width: number, terminalWidth: number, min: number, max: number): number {
+  const room = terminalWidth - MIN_TRANSCRIPT_COLUMNS
+  return Math.max(min, Math.min(max, room, Math.round(width)))
+}
+
 /** Columns the sidebar spends on its left rule and horizontal padding. */
 export const SIDEBAR_CHROME_COLUMNS = 3
 

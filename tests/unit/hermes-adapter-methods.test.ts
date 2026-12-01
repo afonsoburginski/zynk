@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { HermesRuntime } from "../../src/runtime/adapters/hermes/adapter"
+import { RpcError } from "../../src/runtime/adapters/hermes/json-rpc-peer"
 import type { HermesInstall } from "../../src/runtime/adapters/hermes/locate"
 
 /** Routes the adapter's gateway calls to canned results; no Hermes process is started. */
@@ -12,7 +13,9 @@ function runtimeWith(responses: Record<string, unknown>) {
     call: async (method: string, params: unknown) => {
       calls.push({ method, params })
       if (!(method in responses)) throw new Error(`unexpected ${method}`)
-      return responses[method]
+      const response = responses[method]
+      if (response instanceof Error) throw response
+      return response
     },
   }
   return { runtime, calls }
@@ -63,5 +66,52 @@ describe("HermesRuntime typed subagent and spawn tree methods", () => {
   test("pasteLimits reads config.get full and falls back to Hermes defaults", async () => {
     const { runtime } = runtimeWith({ "config.get": { config: { paste_collapse_threshold: 0 } } })
     expect(await runtime.pasteLimits()).toEqual({ lines: 0, chars: 2000 })
+  })
+})
+
+describe("HermesRuntime commands over the gateway", () => {
+  const ui = {
+    output: () => {},
+    notice: () => {},
+    openPicker: () => {},
+    openModelPicker: () => {},
+    submitPrompt: async () => {},
+    updateInfo: () => {},
+    lastUserText: () => undefined,
+    refreshCommands: () => {},
+    adoptSession: () => {},
+  }
+
+  test("a client command whose method the gateway does not serve falls back to slash.exec", async () => {
+    const { runtime } = runtimeWith({
+      "session.status": new RpcError(-32601, "unknown method: session.status"),
+    })
+    expect(await runtime.runClientCommand("sid", "/status", ui as never)).toBe(false)
+  })
+
+  test("a command the gateway does not execute says so in words", async () => {
+    const { runtime } = runtimeWith({ "slash.exec": new RpcError(4000, "unsupported_command") })
+    await expect(runtime.runCommand("sid", "/statusbar")).rejects.toThrow("does not run this command")
+  })
+
+  test("background processes come back sanitized with their output tail", async () => {
+    const { runtime, calls } = runtimeWith({
+      "process.list": {
+        processes: [
+          {
+            session_id: "p1",
+            command: "bun run dev\u001b[2J",
+            pid: 42,
+            uptime_seconds: 90,
+            status: "running",
+            output_tail: "ready",
+          },
+        ],
+      },
+    })
+    expect(await runtime.listProcesses("sid")).toEqual([
+      { id: "p1", command: "bun run dev", pid: 42, uptimeS: 90, status: "running", outputTail: "ready" },
+    ])
+    expect(calls[0]).toEqual({ method: "process.list", params: { session_id: "sid" } })
   })
 })

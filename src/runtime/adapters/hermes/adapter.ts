@@ -97,6 +97,10 @@ const RECOVER_ATTEMPTS = 3
 const DETACH_TIMEOUT_MS = 3_000
 const SHUTDOWN_REASON = "tui_shutdown"
 /** Replays arrive within one reconnect, so a few hundred ids cover any realistic gap. */
+/** JSON-RPC "method not found". */
+const METHOD_NOT_FOUND = -32601
+/** `slash.exec` error for a command the gateway does not execute. */
+const UNSUPPORTED_COMMAND = "unsupported_command"
 const SETTLED_PROMPTS_KEPT = 500
 
 const ROLE_MAP: Record<string, TranscriptEntry["role"]> = {
@@ -585,9 +589,16 @@ export class HermesRuntime implements AgentRuntime {
   }
 
   async runCommand(sessionId: string, command: string): Promise<CommandResult> {
-    const raw = SlashExecResultWire.parse(
-      await this.rpc("slash.exec", { session_id: sessionId, command }, 120_000),
-    )
+    let result: unknown
+    try {
+      result = await this.rpc("slash.exec", { session_id: sessionId, command }, 120_000)
+    } catch (error) {
+      // The gateway runs only some slash commands itself; the rest belong to Hermes' own terminal.
+      if (error instanceof RpcError && error.message.includes(UNSUPPORTED_COMMAND))
+        throw new Error("Hermes does not run this command through the gateway Zynk is attached to")
+      throw error
+    }
+    const raw = SlashExecResultWire.parse(result)
     const clean = (v: string | null | undefined) => (v ? sanitizeTerminalText(v) : undefined)
     if ((raw.type === "send" || raw.type === "skill") && raw.message) return { submit: raw.message }
     if (raw.type === "prefill" && raw.message) return { prefill: raw.message }
@@ -607,15 +618,26 @@ export class HermesRuntime implements AgentRuntime {
   }
 
   /** Runs a client command against this runtime; the UI supplies only its own hooks. */
+  /**
+   * Runs a Hermes client command through its own RPC. Attached over WebSocket, the gateway serves
+   * only the canonical methods and answers the rest as unknown (-32601); the command then resolves
+   * false so the caller sends the line through `slash.exec`, which runs `/status`, `/help` and the
+   * other commands the gateway executes itself.
+   */
   async runClientCommand(sessionId: string, line: string, ui: ClientCommandUi): Promise<boolean> {
     const client = resolveClientCommand(line)
     if (!client) return false
-    await CLIENT_COMMANDS[client.name]!(client.args, {
-      ...ui,
-      hermes: this,
-      sessionId,
-      adoptSession: (result) => ui.adoptSession(this.handleFromResult(result)),
-    })
+    try {
+      await CLIENT_COMMANDS[client.name]!(client.args, {
+        ...ui,
+        hermes: this,
+        sessionId,
+        adoptSession: (result) => ui.adoptSession(this.handleFromResult(result)),
+      })
+    } catch (error) {
+      if (error instanceof RpcError && error.code === METHOD_NOT_FOUND) return false
+      throw error
+    }
     return true
   }
 

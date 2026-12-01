@@ -362,6 +362,24 @@ describe("sidebar", () => {
     expect(saved).toEqual([["changes"], []])
   })
 
+  test("] and [ change the width and save it", async () => {
+    const widths: number[] = []
+    const { t, until } = await setup(new FakeRuntime(), WIDE, {
+      cwd: project(),
+      sidebar: { enabled: true },
+      onSidebarChange: (s) => widths.push(s.width),
+    })
+    await until((f) => f.includes("notes.md"))
+    t.mockInput.pressKey("l", { ctrl: true })
+    await until((f) => f.includes("tab next"))
+    await t.mockInput.typeText("]")
+    await until(() => widths.length === 1)
+    await t.mockInput.typeText("[")
+    await t.mockInput.typeText("[")
+    await until(() => widths.length === 3)
+    expect(widths).toEqual([44, 42, 40])
+  })
+
   test("esc leaves the sidebar without interrupting a running turn", async () => {
     const runtime = new FakeRuntime()
     runtime.script = [{ type: "turn.start" }, { type: "message.delta", text: "working" }]

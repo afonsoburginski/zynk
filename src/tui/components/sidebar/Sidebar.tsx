@@ -1,14 +1,24 @@
 import { useKeyboard } from "@opentui/react"
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { AppCommandId } from "../../../features/commands/registry"
 import type { ConversationState } from "../../../features/conversation/store"
 import { deriveActivity, type ActivityItem } from "../../../features/sidebar/activity"
 import { loadChanges, sessionTouchedPaths, type ChangedFile } from "../../../features/sidebar/changes"
-import { allocateRows, sidebarContentWidth, type SectionRequest } from "../../../features/sidebar/layout"
+import {
+  allocateRows,
+  clampSidebarWidth,
+  sidebarContentWidth,
+  type SectionRequest,
+} from "../../../features/sidebar/layout"
 import { linksFor, type SidebarLinkId } from "../../../features/sidebar/links"
 import { deriveMetrics } from "../../../features/sidebar/metrics"
 import type { QaRun } from "../../../features/qa/runner"
-import type { SidebarConfig, SidebarSection } from "../../../infrastructure/configuration/config"
+import {
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  type SidebarConfig,
+  type SidebarSection,
+} from "../../../infrastructure/configuration/config"
 import { useTheme } from "../../theme-context"
 import { ActivitySection, activityRowCount } from "./ActivitySection"
 import { ChangesSection, changesRowCount } from "./ChangesSection"
@@ -33,6 +43,11 @@ const PROCESSES_PREFERRED_ROWS = 10
 const HINT_ROWS = 1
 const FOCUSED_HINT_ROWS = 2
 const DOCK_ROWS = 2
+
+/** `[` and `]` change the width by this many columns. */
+const WIDTH_STEP = 2
+/** Columns from the sidebar's left edge that grab the border for a resize. */
+const BORDER_GRAB_COLUMNS = 1
 
 /** A folded section keeps only its header row. */
 const COLLAPSED_ROWS = 1
@@ -89,6 +104,10 @@ export interface SidebarProps {
   onOpen: (command: AppCommandId) => void
   /** Persist a change to the sidebar configuration (folded sections). */
   onConfigChange: (next: SidebarConfig) => void
+  /** Columns of the whole terminal; the sidebar sits at its right edge. */
+  terminalWidth: number
+  /** A new width while the border is dragged (`persist` false) and when the drag ends or a key sets it. */
+  onResize: (width: number, persist: boolean) => void
 }
 
 /**
@@ -104,6 +123,19 @@ export function Sidebar(props: SidebarProps) {
   const [activityMode, setActivityMode] = useState<ActivityMode>("work")
   const [changesMode, setChangesMode] = useState<ChangesMode>("changes")
   const [detailOpen, setDetailOpen] = useState(false)
+  const [resizing, setResizing] = useState(false)
+  const dragWidth = useRef(props.width)
+  const latestWidth = useRef(props.width)
+  useEffect(() => {
+    latestWidth.current = props.width
+  }, [props.width])
+  const resizeTo = (width: number) =>
+    clampSidebarWidth(width, props.terminalWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX)
+  const endResize = () => {
+    if (!resizing) return
+    setResizing(false)
+    props.onResize(dragWidth.current, true)
+  }
   const links = useMemo(() => linksFor(config.sections), [config.sections])
   const showDock = config.sections.includes("links") && links.length > 0
   const shows = (id: StackedSection) => stacked.includes(id) && !config.collapsed.includes(id)
@@ -201,6 +233,11 @@ export function Sidebar(props: SidebarProps) {
       return
     }
     if (key.sequence === "c") return toggleCollapsed(activeId)
+    if (key.sequence === "[" || key.sequence === "]") {
+      // Key repeat can outrun the re-render, so each press steps from the last width asked for.
+      latestWidth.current = resizeTo(latestWidth.current + (key.sequence === "]" ? WIDTH_STEP : -WIDTH_STEP))
+      return props.onResize(latestWidth.current, true)
+    }
     if (key.sequence === "p" && activeId === "activity")
       return setActivityMode((m) => (m === "work" ? "system" : "work"))
     if (key.sequence === "t" && activeId === "changes")
@@ -299,6 +336,7 @@ export function Sidebar(props: SidebarProps) {
         [
           ["tab", "next"],
           ["c", "fold"],
+          ["[ ]", "width"],
           ["esc", "back"],
         ],
       ]
@@ -315,11 +353,26 @@ export function Sidebar(props: SidebarProps) {
       height={props.height}
       flexShrink={0}
       border={["left"]}
-      borderColor={focused ? theme.focus : theme.border}
+      borderColor={resizing ? theme.accent : focused ? theme.focus : theme.border}
       paddingLeft={1}
       paddingRight={1}
       backgroundColor={theme.surface}
-      onMouseDown={props.onFocusRequest}
+      onMouseDown={(e) => {
+        // A press on the left border (or the column beside it) starts a resize; anywhere else focuses.
+        if (e.x - (props.terminalWidth - props.width) <= BORDER_GRAB_COLUMNS) {
+          dragWidth.current = props.width
+          setResizing(true)
+          return
+        }
+        props.onFocusRequest()
+      }}
+      onMouseDrag={(e) => {
+        if (!resizing) return
+        dragWidth.current = resizeTo(props.terminalWidth - e.x)
+        props.onResize(dragWidth.current, false)
+      }}
+      onMouseDragEnd={endResize}
+      onMouseUp={endResize}
     >
       {visible.map((id, index) => (
         <box key={id} flexDirection="column" marginTop={index === 0 ? 0 : 1} flexShrink={0}>

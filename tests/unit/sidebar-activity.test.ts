@@ -4,7 +4,8 @@ import {
   initialConversation,
   type ConversationState,
 } from "../../src/features/conversation/store"
-import { FINISHED_LINGER_MS, deriveActivity } from "../../src/features/sidebar/activity"
+import { FINISHED_LINGER_MS, compactTailLine, deriveActivity } from "../../src/features/sidebar/activity"
+import { clampSidebarWidth } from "../../src/features/sidebar/layout"
 import { parseNumstat, sessionTouchedPaths } from "../../src/features/sidebar/changes"
 import type { QaRun } from "../../src/features/qa/runner"
 import type { RuntimeEvent, RuntimeEventBody } from "../../src/runtime/contracts/events"
@@ -149,5 +150,18 @@ describe("changes", () => {
     expect(lineCounts({ added: 12, removed: 3 })).toEqual({ added: "+12", removed: "−3" })
     expect(lineCounts({ added: 4, removed: 0 })).toEqual({ added: "+4", removed: "" })
     expect(lineCounts({})).toEqual({ added: "", removed: "" })
+  })
+})
+
+describe("sidebar details", () => {
+  test("a subagent tail line drops its clock and column padding", () => {
+    expect(compactTailLine("10:50:41 tool      | -> terminal  ls -la")).toBe("tool -> terminal ls -la")
+    expect(compactTailLine("plain text")).toBe("plain text")
+  })
+
+  test("a resized width stays in bounds and leaves the transcript its minimum", () => {
+    expect(clampSidebarWidth(10, 200, 24, 60)).toBe(24)
+    expect(clampSidebarWidth(90, 200, 24, 60)).toBe(60)
+    expect(clampSidebarWidth(50, 100, 24, 60)).toBe(40)
   })
 })

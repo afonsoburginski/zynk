@@ -16,6 +16,12 @@ const RENAMED_SECTIONS: Record<string, SidebarSection> = {
   metrics: "session",
 }
 
+/**
+ * The old default order, renamed. A config saved before the redesign holds it only because it was
+ * the default then, so it moves to today's default order (activity first).
+ */
+const OLD_DEFAULT_ORDER = ["session", "changes", "activity", "links"]
+
 const sectionList = z.array(
   z.preprocess(
     (name) => (typeof name === "string" ? (RENAMED_SECTIONS[name] ?? name) : name),
@@ -34,7 +40,10 @@ const SidebarSchema = z.object({
     .min(1)
     .default([...SIDEBAR_SECTIONS])
     // A repeated section would mount two copies that fight over the same keys.
-    .transform((sections) => [...new Set(sections)]),
+    .transform((sections) => [...new Set(sections)])
+    .transform((sections) =>
+      sections.join() === OLD_DEFAULT_ORDER.join() ? [...SIDEBAR_SECTIONS] : sections,
+    ),
   /** Sections folded down to their header row. */
   collapsed: sectionList.default([]).transform((sections) => [...new Set(sections)]),
 })
