@@ -82,3 +82,11 @@ docs: describe zynk setup
 Open an issue with the Zynk version (`zynk --version`), the Hermes version, your OS, what you did and what you expected. The `/doctor` output helps. Do not paste secrets or private repository content, and read `~/.local/state/zynk/zynk.log` before you attach it.
 
 Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## How main is protected
+
+- Changes reach `main` only through pull requests. Direct pushes, force pushes and deleting `main` are blocked for everyone except the maintainer.
+- A pull request needs the CI checks on Linux and macOS to pass, an approving review from the code owner (`.github/CODEOWNERS`), and every review conversation resolved. A new push dismisses an earlier approval.
+- Pull requests are squash-merged, so `main` keeps one commit per change.
+- Release tags (`v*`) are created only by the maintainer; a tag publishes to npm and GitHub Releases.
+- Workflows from first-time and outside contributors wait for the maintainer's approval before they run.
