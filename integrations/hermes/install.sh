@@ -43,6 +43,25 @@ if [ ! -f "$HERMES_HOME/mem0.json" ]; then
   cp "$HERE/mem0/mem0.example.json" "$HERMES_HOME/mem0.json"
   echo "wrote $HERMES_HOME/mem0.json; set user_id there"
 fi
+
+# The bridge listens on loopback, which every local process can reach: a key keeps them from
+# spending the Claude quota through it. mem0 sends it as its OpenAI api_key.
+KEY_FILE="$HERMES_HOME/mem0-bridge.key"
+if [ ! -s "$KEY_FILE" ]; then
+  (umask 077 && od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$KEY_FILE")
+  echo "wrote $KEY_FILE"
+fi
+python3 - "$HERMES_HOME/mem0.json" "$KEY_FILE" <<'PY'
+import json, sys
+path, key_file = sys.argv[1], sys.argv[2]
+config = json.load(open(path))
+llm = config.setdefault("oss", {}).setdefault("llm", {}).setdefault("config", {})
+key = open(key_file).read().strip()
+if llm.get("api_key") != key:
+    llm["api_key"] = key
+    json.dump(config, open(path, "w"), indent=2)
+    print(f"set the bridge key in {path}; restart zynk-mem0-bridge and the Hermes gateway to apply")
+PY
 grep -q '^MEM0_TELEMETRY=' "$HERMES_HOME/.env" 2>/dev/null || printf '\nMEM0_TELEMETRY=false\n' >>"$HERMES_HOME/.env"
 
 hermes plugins install mem0 --yes-deps >/dev/null 2>&1 || true

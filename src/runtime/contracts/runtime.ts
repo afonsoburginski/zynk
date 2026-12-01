@@ -1,3 +1,4 @@
+import type { ClientCommandUi } from "./client-commands"
 import type { RuntimeEvent, SessionInfo, UserRequest, UserResponse } from "./events"
 
 export interface RuntimeCapabilities {
@@ -63,6 +64,39 @@ export interface CommandResult {
   notice?: string
 }
 
+/** A subagent as the runtime reports it; text fields are already sanitized. Times are epoch seconds. */
+export interface RuntimeSubagent {
+  id: string
+  parentId?: string
+  depth: number
+  goal: string
+  status: string
+  model?: string
+  toolCount?: number
+  lastTool?: string
+  startedAt?: number
+  durationS?: number
+  outputTokens?: number
+  apiCalls?: number
+}
+
+export interface SubagentTail {
+  available: boolean
+  text: string
+  truncated: boolean
+}
+
+export interface SpawnTreeEntry {
+  path: string
+  label: string
+  startedAt?: number
+}
+
+export interface ComposerPasteLimits {
+  lines: number
+  chars: number
+}
+
 export interface AgentRuntime {
   readonly name: string
   start(): Promise<RuntimeCapabilities>
@@ -88,4 +122,15 @@ export interface AgentRuntime {
   completeSlash(text: string, sessionId?: string): Promise<Completion[]>
   completePath(word: string, sessionId?: string): Promise<Completion[]>
   runCommand(sessionId: string, command: string): Promise<CommandResult>
+
+  /** Optional: the UI checks each method and hides the feature when a runtime lacks it. Runs a Hermes client command (/model, /reasoning, ...); resolves false when the line is not one. */
+  runClientCommand?(sessionId: string, line: string, ui: ClientCommandUi): Promise<boolean>
+  listSubagents?(sessionId: string): Promise<RuntimeSubagent[]>
+  tailSubagent?(sessionId: string, subagentId: string): Promise<SubagentTail>
+  interruptSubagent?(sessionId: string, subagentId: string): Promise<void>
+  /** Saved spawn trees across sessions, newest first. */
+  listSpawnTrees?(limit: number): Promise<SpawnTreeEntry[]>
+  /** Agents of a saved tree. A tree is a snapshot, so agents still "running" in it come back as "incomplete". */
+  loadSpawnTree?(path: string): Promise<RuntimeSubagent[]>
+  pasteLimits?(): Promise<ComposerPasteLimits>
 }

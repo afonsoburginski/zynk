@@ -1,3 +1,4 @@
+import { sanitizeTerminalText } from "../../infrastructure/security/sanitize"
 import { exec, execOk } from "./exec"
 
 export interface FileChange {
@@ -25,15 +26,18 @@ export async function repoRoot(cwd: string): Promise<string | null> {
   return r.code === 0 ? r.stdout.trim() : null
 }
 
-/** Parses `git status --porcelain=v2 --branch -z`. */
+/**
+ * Parses `git status --porcelain=v2 --branch -z`. Names come from the repository and may carry escape
+ * sequences; a path stripped of control characters only fails its git command, it cannot spoof the UI.
+ */
 export function parseStatus(out: string, root: string): RepoStatus {
   const status: RepoStatus = { root, branch: "(detached)", ahead: 0, behind: 0, files: [] }
   const parts = out.split("\0")
   for (let i = 0; i < parts.length; i++) {
     const entry = parts[i]!
     if (!entry) continue
-    if (entry.startsWith("# branch.head ")) status.branch = entry.slice(14)
-    else if (entry.startsWith("# branch.upstream ")) status.upstream = entry.slice(18)
+    if (entry.startsWith("# branch.head ")) status.branch = sanitizeTerminalText(entry.slice(14))
+    else if (entry.startsWith("# branch.upstream ")) status.upstream = sanitizeTerminalText(entry.slice(18))
     else if (entry.startsWith("# branch.ab ")) {
       const m = /\+(\d+) -(\d+)/.exec(entry)
       if (m) {
@@ -44,7 +48,7 @@ export function parseStatus(out: string, root: string): RepoStatus {
       const fields = entry.split(" ")
       const xy = fields[1]!
       const isRename = entry.startsWith("2 ")
-      const path = fields.slice(isRename ? 9 : 8).join(" ")
+      const path = sanitizeTerminalText(fields.slice(isRename ? 9 : 8).join(" "))
       const change: FileChange = {
         path,
         staged: xy[0]!,
@@ -52,12 +56,12 @@ export function parseStatus(out: string, root: string): RepoStatus {
         untracked: false,
         conflicted: false,
       }
-      if (isRename) change.origPath = parts[++i]
+      if (isRename) change.origPath = sanitizeTerminalText(parts[++i] ?? "")
       status.files.push(change)
     } else if (entry.startsWith("u ")) {
       const fields = entry.split(" ")
       status.files.push({
-        path: fields.slice(10).join(" "),
+        path: sanitizeTerminalText(fields.slice(10).join(" ")),
         staged: "U",
         unstaged: "U",
         untracked: false,
@@ -65,7 +69,7 @@ export function parseStatus(out: string, root: string): RepoStatus {
       })
     } else if (entry.startsWith("? ")) {
       status.files.push({
-        path: entry.slice(2),
+        path: sanitizeTerminalText(entry.slice(2)),
         staged: ".",
         unstaged: "?",
         untracked: true,
@@ -93,8 +97,8 @@ export async function fileDiff(root: string, file: FileChange, staged: boolean):
     : ["git", "diff", "--no-color", ...(staged ? ["--cached"] : []), "--", file.path]
   // --no-index exits 1 when files differ; that is the normal case here.
   const r = await exec(argv, root)
-  if (r.code > 1) throw new Error(r.stderr.trim() || `git diff exited ${r.code}`)
-  const lines = r.stdout.split("\n")
+  if (r.code > 1) throw new Error(sanitizeTerminalText(r.stderr).trim() || `git diff exited ${r.code}`)
+  const lines = sanitizeTerminalText(r.stdout).split("\n")
   return lines.length > MAX_DIFF_LINES
     ? [...lines.slice(0, MAX_DIFF_LINES), `… ${lines.length - MAX_DIFF_LINES} more lines`]
     : lines
@@ -118,7 +122,7 @@ export async function recentCommits(
     .filter(Boolean)
     .map((l) => {
       const [sha, when, ...rest] = l.split("\t")
-      return { sha: sha!, when: when!, subject: rest.join("\t") }
+      return { sha: sha!, when: when!, subject: sanitizeTerminalText(rest.join("\t")) }
     })
 }
 

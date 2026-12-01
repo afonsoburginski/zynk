@@ -92,6 +92,27 @@ describe("hermes client commands", () => {
     expect(h.calls[2]!.params.value).toBe("m2 --provider anthropic --global")
   })
 
+  test("/model picker shows provider and model names with terminal escapes removed", async () => {
+    const h = harness({
+      "model.options": () => ({
+        model: "m1",
+        provider: "anthropic",
+        providers: [
+          {
+            slug: "anthropic",
+            name: "Anthropic\u001b]52;c;cGF5bG9hZA==\u0007",
+            models: ["m1\u001b[2J"],
+            authenticated: true,
+          },
+        ],
+      }),
+    })
+    await CLIENT_COMMANDS.model!("", h.ctx)
+    const [spec] = h.modelPickers
+    expect(spec!.providers[0]!.name).toBe("Anthropic")
+    expect(spec!.providers[0]!.models[0]!.id).toBe("m1")
+  })
+
   test("expensive models need confirmation before switching", async () => {
     let confirmed = false
     const h = harness({

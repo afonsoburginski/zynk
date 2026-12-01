@@ -2,7 +2,7 @@
 
 Status: **first version implemented** (`/qa`, aliases `/verify`, `/checks`; `src/features/qa/`, `src/tui/overlays/QACenter.tsx`).
 
-Implemented: gate detection (`.zynk/qa.json`, package.json scripts with bun/pnpm/yarn/npm, Cargo, ruff/pytest), sequential execution with live status and duration, per-gate output tail, full logs as evidence in `.zynk/evidence/<run>/`, pass only on exit 0, optional gates (builds) skipped by default, cancel, rerun, and "fix with agent" which sends failing gates with bounded log excerpts to Hermes. Not yet: browser/visual verification, coverage thresholds, parallel stages, correction-loop limits, parsed reporters (JUnit/ESLint JSON).
+Implemented: gate detection (`.zynk/qa.json`, package.json scripts with bun/pnpm/yarn/npm, Cargo, ruff/pytest), sequential execution with live status and duration, per-gate output tail, full logs as evidence in `$XDG_STATE_HOME/zynk/evidence/<repo>-<hash>/<run>/` (default `~/.local/state/zynk`; Zynk never writes into the repository it works on), pass only on exit 0, optional gates (builds) skipped by default, cancel, rerun, and "fix with agent" which sends failing gates with bounded log excerpts to Hermes. Not yet: browser/visual verification, coverage thresholds, parallel stages, correction-loop limits, parsed reporters (JUnit/ESLint JSON).
 
 ## Model
 
@@ -22,7 +22,7 @@ Commands come from project config (`.zynk/qa.yaml`) or are proposed by the agent
 
 ## Evidence
 
-Every gate stores artifacts under `.zynk/evidence/<run-id>/` (logs, reports, screenshots, traces). The UI shows only what exists on disk. "Visually validated" requires a screenshot or snapshot diff produced in that run.
+Every gate stores artifacts under `~/.local/state/zynk/evidence/<repo>-<hash>/<run-id>/` (logs, reports, screenshots, traces). The UI shows only what exists on disk. "Visually validated" requires a screenshot or snapshot diff produced in that run.
 
 ## Correction loop
 

@@ -1,11 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { stateDir } from "../../infrastructure/configuration/paths"
+import { redactSecrets } from "../../infrastructure/security/sanitize"
 
 const MAX_ENTRIES = 500
 
 export function historyPath(): string {
-  return join(homedir(), ".local", "state", "zynk", "prompt-history.jsonl")
+  return join(stateDir(), "prompt-history.jsonl")
 }
 
 export function loadHistory(path = historyPath()): string[] {
@@ -28,10 +29,11 @@ export function loadHistory(path = historyPath()): string[] {
   }
 }
 
+/** Prompts are stored with likely credentials redacted: a pasted token must not land on disk. */
 export function appendHistory(entry: string, path = historyPath()): void {
   try {
     mkdirSync(dirname(path), { recursive: true })
-    appendFileSync(path, JSON.stringify(entry) + "\n")
+    appendFileSync(path, JSON.stringify(redactSecrets(entry)) + "\n")
   } catch {
     // History is a convenience; failures must not block submission.
   }

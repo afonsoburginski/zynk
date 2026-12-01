@@ -37,7 +37,12 @@ SENSITIVE = [
         r"bearer\s+[A-Za-z0-9._-]{16,}",
         r"[\w.+-]+@[\w-]+\.[\w.]+",
         r"\b(?:\+?\d[\s-]?){10,}\b",
-        r"\b(password|passwd|senha|secret|token|api[_ -]?key|iban|cpf|cnpj|card number|cart[aã]o)\b",
+        # A credential word followed by a value. The bare word stays allowed: "the project rotates JWT
+        # tokens daily" is a fact worth keeping in a coding agent's memory.
+        r"\b(password|passwd|senha|secret|token|api[_ -]?key)\s*[:=]\s*\S+",
+        r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b",  # CPF
+        r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b",  # CNPJ
+        r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b",  # IBAN
     )
 ]
 

@@ -6,15 +6,26 @@ import type {
   AgentRuntime,
   CommandEntry,
   CommandResult,
+  ComposerPasteLimits,
   Completion,
   RuntimeCapabilities,
+  RuntimeSubagent,
   SessionHandle,
   SessionSummary,
+  SpawnTreeEntry,
+  SubagentTail,
   SubmitOutcome,
   TranscriptEntry,
 } from "../../contracts/runtime"
 import { sanitizeTerminalText } from "../../../infrastructure/security/sanitize"
-import { JsonRpcPeer, RpcError, readLines } from "./json-rpc-peer"
+import { pasteLimitsFromConfig } from "../../../features/composer/history"
+import {
+  CLIENT_COMMANDS,
+  resolveClientCommand,
+  type ClientCommandUi,
+} from "../../../features/commands/hermes-client"
+import { toEpochSeconds } from "../../../features/workflow/timeline"
+import { JsonRpcPeer, RpcError, RpcTimeoutError, readLines } from "./json-rpc-peer"
 import { hermesCommand, locateHermes, type HermesInstall } from "./locate"
 import { normalizeHermesEvent } from "./normalize"
 import { AttachError, attachGateway, openGatewaySocket, type GatewayChannel } from "./ws-channel"
@@ -23,6 +34,7 @@ import {
   ClarifyRequestWire,
   CommandsCatalogWire,
   CompletionItemsWire,
+  ConfigFullWire,
   EventEnvelopeWire,
   InterruptResultWire,
   PromptSubmitResultWire,
@@ -30,6 +42,10 @@ import {
   SessionCreateResultWire,
   SessionListResultWire,
   SlashExecResultWire,
+  SpawnTreeListWire,
+  SpawnTreeLoadWire,
+  SubagentListWire,
+  SubagentTailWire,
   SudoRequestWire,
   type ClientCommandMethod,
 } from "./wire"
@@ -78,6 +94,8 @@ const RECONNECT_ATTEMPTS = 8
 const RECOVER_ATTEMPTS = 3
 const DETACH_TIMEOUT_MS = 3_000
 const SHUTDOWN_REASON = "tui_shutdown"
+/** Replays arrive within one reconnect, so a few hundred ids cover any realistic gap. */
+const SETTLED_PROMPTS_KEPT = 500
 
 const ROLE_MAP: Record<string, TranscriptEntry["role"]> = {
   user: "user",
@@ -115,6 +133,15 @@ function rowText(content: unknown): string | undefined {
     .join("\n")
 }
 
+/** Completion labels come from the gateway and the filesystem; only `text` is inserted, unchanged. */
+function toCompletion(item: { text: string; display?: string | null; meta?: string | null }): Completion {
+  return {
+    text: item.text,
+    display: sanitizeTerminalText(item.display ?? item.text),
+    meta: item.meta ? sanitizeTerminalText(item.meta) : undefined,
+  }
+}
+
 export type LaunchMode = "hermes-env" | "direct"
 
 /** Shim that asks Hermes to build the same child environment `hermes --tui` uses. */
@@ -144,7 +171,12 @@ export class HermesRuntime implements AgentRuntime {
   private contract: CreationContract | undefined
   /** Sessions this connection created or resumed, with the subscription to detach on exit. */
   private readonly subscriptions = new Map<string, string>()
-  private readonly answeredPrompts = new Set<string>()
+  /** Prompt ids the gateway acknowledged; replays of these are ignored. Bounded, oldest dropped first. */
+  private readonly settledPrompts = new Set<string>()
+  /** Prompt ids being asked or sent now, so a replay arriving meanwhile is not asked twice. */
+  private readonly promptsInFlight = new Set<string>()
+  /** Answers the user gave whose respond call failed; a replay of the prompt resends them. */
+  private readonly unsentPromptAnswers = new Map<string, { choice: ApprovalChoice } | { answer: string }>()
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private reconnecting = false
   /** Sessions with a turn in flight, from message.start / message.complete. */
@@ -277,13 +309,7 @@ export class HermesRuntime implements AgentRuntime {
           const peer = await this.attach({ recover: attempt <= RECOVER_ATTEMPTS })
           await peer.call("client.capabilities", { server_requests: true }).catch(() => {})
           await this.describe(peer)
-          for (const sessionId of [...this.subscriptions.keys()]) {
-            const raw = (await peer.call("session.resume", {
-              session_id: sessionId,
-              display_projection: true,
-            })) as { subscription_id?: string }
-            if (raw.subscription_id) this.subscriptions.set(sessionId, raw.subscription_id)
-          }
+          for (const sessionId of [...this.subscriptions.keys()]) await this.resubscribe(peer, sessionId)
           this.options.log?.(`[gateway] reconnected after ${attempt} attempt(s)`)
           return
         } catch (error) {
@@ -294,6 +320,29 @@ export class HermesRuntime implements AgentRuntime {
       if (!this.stopping) for (const l of this.exitListeners) l(`Lost the Hermes gateway (code ${code})`)
     } finally {
       this.reconnecting = false
+    }
+  }
+
+  /**
+   * One session that ended on the gateway while the socket was down must not fail the whole
+   * reconnect: it is dropped and the others are resumed. `running` comes from the resume snapshot,
+   * since a `message.complete` sent during the outage never reached this client.
+   */
+  private async resubscribe(peer: JsonRpcPeer, sessionId: string): Promise<void> {
+    try {
+      const raw = (await peer.call("session.resume", {
+        session_id: sessionId,
+        display_projection: true,
+      })) as { subscription_id?: string; running?: boolean | null }
+      if (raw.subscription_id) this.subscriptions.set(sessionId, raw.subscription_id)
+      if (raw.running) this.runningSessions.add(sessionId)
+      else this.runningSessions.delete(sessionId)
+    } catch (error) {
+      // Only an answered error means the session is gone; a timeout or closed socket retries the attach.
+      if (!(error instanceof RpcError) || error instanceof RpcTimeoutError) throw error
+      this.subscriptions.delete(sessionId)
+      this.runningSessions.delete(sessionId)
+      this.options.log?.(`[gateway] session ${sessionId} not resumed after reconnect: ${error.message}`)
     }
   }
 
@@ -523,14 +572,14 @@ export class HermesRuntime implements AgentRuntime {
     const raw = CompletionItemsWire.parse(
       await this.rpc("complete.slash", { text, ...(sessionId ? { session_id: sessionId } : {}) }),
     )
-    return raw.items.map((i) => ({ text: i.text, display: i.display ?? i.text, meta: i.meta ?? undefined }))
+    return raw.items.map(toCompletion)
   }
 
   async completePath(word: string, sessionId?: string): Promise<Completion[]> {
     const raw = CompletionItemsWire.parse(
       await this.rpc("complete.path", { word, ...(sessionId ? { session_id: sessionId } : {}) }),
     )
-    return raw.items.map((i) => ({ text: i.text, display: i.display ?? i.text, meta: i.meta ?? undefined }))
+    return raw.items.map(toCompletion)
   }
 
   async runCommand(sessionId: string, command: string): Promise<CommandResult> {
@@ -553,6 +602,93 @@ export class HermesRuntime implements AgentRuntime {
     timeoutMs?: number,
   ): Promise<T> {
     return this.rpc(method, params, timeoutMs) as Promise<T>
+  }
+
+  /** Runs a client command against this runtime; the UI supplies only its own hooks. */
+  async runClientCommand(sessionId: string, line: string, ui: ClientCommandUi): Promise<boolean> {
+    const client = resolveClientCommand(line)
+    if (!client) return false
+    await CLIENT_COMMANDS[client.name]!(client.args, {
+      ...ui,
+      hermes: this,
+      sessionId,
+      adoptSession: (result) => ui.adoptSession(this.handleFromResult(result)),
+    })
+    return true
+  }
+
+  async listSubagents(sessionId: string): Promise<RuntimeSubagent[]> {
+    const raw = SubagentListWire.parse(await this.request("subagent.list", { session_id: sessionId }))
+    return (raw.subagents ?? []).map((a) => ({
+      id: a.subagent_id,
+      parentId: a.parent_id ? sanitizeTerminalText(a.parent_id) : undefined,
+      depth: a.depth ?? 0,
+      goal: sanitizeTerminalText(a.goal || a.subagent_id),
+      status: sanitizeTerminalText(a.status ?? "unknown"),
+      model: a.model ? sanitizeTerminalText(a.model) : undefined,
+      toolCount: a.tool_count ?? undefined,
+      lastTool: a.last_tool ? sanitizeTerminalText(a.last_tool) : undefined,
+      startedAt: toEpochSeconds(a.started_at),
+    }))
+  }
+
+  async tailSubagent(sessionId: string, subagentId: string): Promise<SubagentTail> {
+    const raw = SubagentTailWire.parse(
+      await this.request("subagent.tail", { session_id: sessionId, subagent_id: subagentId }),
+    )
+    return {
+      available: !!raw.available,
+      text: sanitizeTerminalText(raw.text ?? ""),
+      truncated: !!raw.truncated,
+    }
+  }
+
+  async interruptSubagent(sessionId: string, subagentId: string): Promise<void> {
+    await this.request("subagent.interrupt", { session_id: sessionId, subagent_id: subagentId })
+  }
+
+  async listSpawnTrees(limit: number): Promise<SpawnTreeEntry[]> {
+    const raw = SpawnTreeListWire.parse(await this.request("spawn_tree.list", { cross_session: true, limit }))
+    return (raw.entries ?? []).map((e) => ({
+      path: e.path,
+      label: sanitizeTerminalText(e.label ?? e.path),
+      startedAt: toEpochSeconds(e.started_at),
+    }))
+  }
+
+  async loadSpawnTree(path: string): Promise<RuntimeSubagent[]> {
+    const raw = SpawnTreeLoadWire.parse(await this.request("spawn_tree.load", { path }))
+    const treeEnd = toEpochSeconds(raw.finished_at)
+    // A saved tree is a snapshot: "running" means it was running when saved, not now. Show it as
+    // incomplete and end its bar at the tree's own recorded end, never at the current time.
+    return (raw.subagents ?? []).map((a, index): RuntimeSubagent => {
+      const node: RuntimeSubagent = {
+        id: sanitizeTerminalText(a.id ?? a.subagent_id ?? `${path}#${index}`),
+        parentId: a.parentId ? sanitizeTerminalText(a.parentId) : undefined,
+        depth: a.depth ?? 0,
+        goal: sanitizeTerminalText(a.goal ?? a.id ?? "subagent"),
+        status: sanitizeTerminalText(a.status ?? "unknown"),
+        model: a.model ? sanitizeTerminalText(a.model) : undefined,
+        toolCount: a.toolCount ?? undefined,
+        startedAt: toEpochSeconds(a.startedAt),
+        durationS: a.durationSeconds ?? undefined,
+        outputTokens: a.outputTokens ?? undefined,
+        apiCalls: a.apiCalls ?? undefined,
+      }
+      if (node.status !== "running" && node.status !== "queued") return node
+      return {
+        ...node,
+        status: "incomplete",
+        durationS:
+          node.durationS ?? (treeEnd && node.startedAt ? Math.max(0, treeEnd - node.startedAt) : undefined),
+      }
+    })
+  }
+
+  /** Same source the Hermes TUI reads: config.get full → paste_collapse_* (0 disables). */
+  async pasteLimits(): Promise<ComposerPasteLimits> {
+    const raw = ConfigFullWire.parse(await this.request("config.get", { key: "full" }))
+    return pasteLimitsFromConfig(raw.config ?? undefined)
   }
 
   private async rpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
@@ -617,50 +753,67 @@ export class HermesRuntime implements AgentRuntime {
     sessionId: string,
     p: PromptEventPayload,
   ): Promise<void> {
-    if (!p.prompt_id || p.execution_generation === undefined || this.answeredPrompts.has(p.prompt_id)) return
-    this.answeredPrompts.add(p.prompt_id)
-    const control = {
-      session_id: sessionId,
-      execution_generation: p.execution_generation,
-      prompt_id: p.prompt_id,
-    }
-    const handler = this.requestHandler
+    const id = p.prompt_id
+    if (!id || p.execution_generation === undefined) return
+    if (this.settledPrompts.has(id) || this.promptsInFlight.has(id)) return
+    this.promptsInFlight.add(id)
+    const control = { session_id: sessionId, execution_generation: p.execution_generation, prompt_id: id }
     try {
-      if (type === "approval.request") {
-        const response = handler
-          ? await handler({
-              kind: "approval",
-              requestId: p.prompt_id,
-              sessionId,
-              command: sanitizeTerminalText(p.command ?? ""),
-              description: sanitizeTerminalText(p.description ?? ""),
-              choices: p.choices?.length ? (p.choices as ApprovalChoice[]) : ["once", "deny"],
-            })
-          : undefined
-        const choice = response?.kind === "approval" ? response.choice : "deny"
-        await this.rpc("approval.respond", { ...control, choice })
-        return
-      }
+      // An answer the gateway never acknowledged (socket dropped) is resent on replay, not asked again.
+      const answer = this.unsentPromptAnswers.get(id) ?? (await this.askPrompt(type, sessionId, id, p))
+      this.unsentPromptAnswers.set(id, answer)
+      await this.rpc(type === "approval.request" ? "approval.respond" : "clarify.respond", {
+        ...control,
+        ...answer,
+      })
+      this.unsentPromptAnswers.delete(id)
+      this.settledPrompts.add(id)
+      if (this.settledPrompts.size > SETTLED_PROMPTS_KEPT)
+        this.settledPrompts.delete(this.settledPrompts.values().next().value!)
+    } catch (error) {
+      this.options.log?.(`[prompt] ${type} ${id} not settled: ${String(error)}`)
+    } finally {
+      this.promptsInFlight.delete(id)
+    }
+  }
+
+  /** Asks the UI; with no handler the answer fails closed (deny, empty clarify). */
+  private async askPrompt(
+    type: "approval.request" | "clarify.request",
+    sessionId: string,
+    id: string,
+    p: PromptEventPayload,
+  ): Promise<{ choice: ApprovalChoice } | { answer: string }> {
+    const handler = this.requestHandler
+    if (type === "approval.request") {
       const response = handler
         ? await handler({
-            kind: "clarify",
-            requestId: p.prompt_id,
+            kind: "approval",
+            requestId: id,
             sessionId,
-            questions: [
-              {
-                id: p.prompt_id,
-                question: sanitizeTerminalText(p.question ?? ""),
-                choices: (p.choices ?? []).map(sanitizeTerminalText),
-                multiSelect: p.multi_select ?? false,
-              },
-            ],
+            command: sanitizeTerminalText(p.command ?? ""),
+            description: sanitizeTerminalText(p.description ?? ""),
+            choices: p.choices?.length ? (p.choices as ApprovalChoice[]) : ["once", "deny"],
           })
         : undefined
-      const answer = response?.kind === "clarify" ? (response.answers[p.prompt_id] ?? "") : ""
-      await this.rpc("clarify.respond", { ...control, answer })
-    } catch (error) {
-      this.options.log?.(`[prompt] ${type} ${p.prompt_id} not settled: ${String(error)}`)
+      return { choice: response?.kind === "approval" ? response.choice : "deny" }
     }
+    const response = handler
+      ? await handler({
+          kind: "clarify",
+          requestId: id,
+          sessionId,
+          questions: [
+            {
+              id,
+              question: sanitizeTerminalText(p.question ?? ""),
+              choices: (p.choices ?? []).map(sanitizeTerminalText),
+              multiSelect: p.multi_select ?? false,
+            },
+          ],
+        })
+      : undefined
+    return { answer: response?.kind === "clarify" ? (response.answers[id] ?? "") : "" }
   }
 
   private async answerServerRequest(method: string, params: unknown): Promise<unknown> {

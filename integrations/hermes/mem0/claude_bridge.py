@@ -4,11 +4,14 @@ mem0's OSS SDK only speaks to an LLM through an API key, while this Hermes reach
 Claude Code OAuth login. The bridge lets mem0 extract facts with Claude anyway: each
 ``/v1/chat/completions`` request becomes one ``call_llm`` on the auxiliary task ``mem0_extract``, so
 the model is chosen in Hermes config (``auxiliary.mem0_extract``) and the credential never leaves
-Hermes. Listens on loopback only. Run it with the Hermes interpreter (see ``claude-bridge.sh``).
+Hermes. Listens on loopback only, and since loopback is open to every local process, each request
+must carry the key in ``$HERMES_HOME/mem0-bridge.key`` (written by ``install.sh``, also set as the mem0
+``api_key``). Run it with the Hermes interpreter (see ``claude-bridge.sh``).
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -25,6 +28,20 @@ DEFAULT_MAX_TOKENS = 1500
 REQUEST_TIMEOUT_SECONDS = 90
 FENCE = re.compile(r"^```[a-zA-Z]*\n(.*)\n```$", re.S)
 HERMES_HOME = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
+KEY_FILE = HERMES_HOME / "mem0-bridge.key"
+# Extraction prompts are a few KB; anything far larger is not mem0.
+MAX_BODY_BYTES = 1024 * 1024
+
+
+def load_key() -> str | None:
+    try:
+        key = KEY_FILE.read_text().strip()
+    except FileNotFoundError:
+        return None
+    return key or None
+
+
+API_KEY = load_key()
 
 
 def load_hermes():
@@ -92,11 +109,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         self._send(404, {"error": {"message": "not found"}})
 
+    def _authorized(self) -> bool:
+        if API_KEY is None:
+            return True
+        header = self.headers.get("Authorization", "")
+        return hmac.compare_digest(header.encode(), f"Bearer {API_KEY}".encode())
+
     def do_POST(self) -> None:
         if not self.path.rstrip("/").endswith("/chat/completions"):
             return self._send(404, {"error": {"message": "not found"}})
+        if not self._authorized():
+            return self._send(401, {"error": {"message": "invalid api key"}})
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self._send(400, {"error": {"message": "invalid Content-Length"}})
+        if length > MAX_BODY_BYTES:
+            return self._send(413, {"error": {"message": "request too large"}})
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
             self._send(200, complete(body))
         except Exception as exc:  # mem0 retries on 5xx; the reason goes to the service log
             print(f"[mem0-bridge] {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -107,5 +138,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if API_KEY is None:
+        print(f"[mem0-bridge] WARNING: {KEY_FILE} missing, any local process can use this bridge; rerun install.sh", file=sys.stderr, flush=True)
     print(f"[mem0-bridge] listening on http://{HOST}:{PORT}/v1 (task {TASK})", file=sys.stderr, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

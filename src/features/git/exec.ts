@@ -1,3 +1,4 @@
+import { OWN_PROCESS_GROUP, bindGroupToExit } from "../../infrastructure/process/process-group"
 import { sanitizeTerminalText } from "../../infrastructure/security/sanitize"
 
 export interface ExecResult {
@@ -22,8 +23,10 @@ export async function exec(argv: string[], cwd: string, timeoutMs = 30_000): Pro
       NO_COLOR: "1",
       GH_NO_UPDATE_NOTIFIER: "1",
     },
+    ...OWN_PROCESS_GROUP,
   })
-  const timer = setTimeout(() => proc.kill(), timeoutMs)
+  const group = bindGroupToExit(proc.pid)
+  const timer = setTimeout(group.stop, timeoutMs)
   const read = async (s: ReadableStream<Uint8Array>) => {
     const text = await new Response(s).text()
     return text.length > MAX_OUTPUT ? text.slice(-MAX_OUTPUT) : text
@@ -31,6 +34,7 @@ export async function exec(argv: string[], cwd: string, timeoutMs = 30_000): Pro
   const [stdout, stderr] = await Promise.all([read(proc.stdout), read(proc.stderr)])
   const code = await proc.exited
   clearTimeout(timer)
+  group.release()
   return { code, stdout, stderr }
 }
 

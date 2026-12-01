@@ -19,8 +19,8 @@ services:
     ports:
       - 127.0.0.1:11434:11434
     environment:
-      # One model resident at a time keeps RAM bounded on a CPU-only box.
-      OLLAMA_MAX_LOADED_MODELS: "2"
+      # Only the embedder runs here; one resident model keeps RAM bounded on a CPU-only box.
+      OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_KEEP_ALIVE: "30m"
     volumes:

@@ -9,6 +9,7 @@ import {
 } from "../../design-system/components/primitives"
 import { glyphs } from "../../design-system/tokens"
 import type { ConversationState } from "../../features/conversation/store"
+import { sanitizeTerminalText } from "../../infrastructure/security/sanitize"
 import { describeTool } from "../../features/conversation/tool-labels"
 import {
   agentLines,
@@ -138,7 +139,7 @@ export function WorkflowView({
     setRunNodes(null)
     loadRun(runs[source]!.path)
       .then(setRunNodes)
-      .catch((e) => setAgentsError(String(e)))
+      .catch((e) => setAgentsError(sanitizeTerminalText(String(e))))
   }, [source, runs, loadRun])
 
   useEffect(() => {
@@ -147,7 +148,7 @@ export function WorkflowView({
     const load = () =>
       loadSubagents()
         .then((a) => live && (setAgents(a), setAgentsError(null)))
-        .catch((e) => live && setAgentsError(String(e)))
+        .catch((e) => live && setAgentsError(sanitizeTerminalText(String(e))))
     void load()
     const id = setInterval(load, POLL_MS)
     return () => {

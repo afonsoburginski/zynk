@@ -1,5 +1,7 @@
 import { createWriteStream, mkdirSync } from "node:fs"
 import { join } from "node:path"
+import { evidenceRoot } from "../../infrastructure/configuration/paths"
+import { OWN_PROCESS_GROUP, bindGroupToExit } from "../../infrastructure/process/process-group"
 import { sanitizeTerminalText } from "../../infrastructure/security/sanitize"
 import type { QaGate } from "./detect"
 
@@ -28,16 +30,17 @@ const GATE_TIMEOUT_MS = 10 * 60 * 1000
 
 /**
  * Runs gates one after another (sequential keeps small machines responsive) and writes each gate's
- * full output to the evidence directory. A gate passes only on exit code 0.
+ * full output to the evidence directory, which lives in Zynk's state folder, never in the repository.
+ * A gate passes only on exit code 0.
  */
 export async function runQa(
   root: string,
   gates: QaGate[],
   onUpdate: (run: QaRun) => void,
-  options: { includeOptional?: boolean; signal?: AbortSignal } = {},
+  options: { includeOptional?: boolean; signal?: AbortSignal; evidenceBase?: string } = {},
 ): Promise<QaRun> {
   const id = new Date().toISOString().replace(/[:.]/g, "-")
-  const evidenceDir = join(root, ".zynk", "evidence", id)
+  const evidenceDir = join(options.evidenceBase ?? evidenceRoot(root), id)
   mkdirSync(evidenceDir, { recursive: true })
   const run: QaRun = {
     id,
@@ -72,9 +75,11 @@ export async function runQa(
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, FORCE_COLOR: "0", CI: "1" },
+      ...OWN_PROCESS_GROUP,
     })
-    const timer = setTimeout(() => proc.kill(), GATE_TIMEOUT_MS)
-    const onAbort = () => proc.kill()
+    const group = bindGroupToExit(proc.pid)
+    const timer = setTimeout(group.stop, GATE_TIMEOUT_MS)
+    const onAbort = group.stop
     options.signal?.addEventListener("abort", onAbort, { once: true })
 
     const pump = async (stream: ReadableStream<Uint8Array>) => {
@@ -98,6 +103,7 @@ export async function runQa(
     await Promise.all([pump(proc.stdout), pump(proc.stderr)])
     const code = await proc.exited
     clearTimeout(timer)
+    group.release()
     options.signal?.removeEventListener("abort", onAbort)
     log.end()
     result.exitCode = code

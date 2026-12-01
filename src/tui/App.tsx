@@ -13,21 +13,18 @@ import {
   type AppCommandId,
   type PaletteEntry,
 } from "../features/commands/registry"
-import {
-  appendHistory,
-  loadHistory,
-  pasteLimitsFromConfig,
-  type PasteLimits,
-} from "../features/composer/history"
+import { appendHistory, loadHistory, type PasteLimits } from "../features/composer/history"
 import { conversationReducer, initialConversation } from "../features/conversation/store"
 import { transcriptToMarkdown } from "../features/conversation/export"
 import type { SidebarConfig, ZynkConfig } from "../infrastructure/configuration/config"
 import type { Logger } from "../infrastructure/logging/logger"
+import { sanitizeTerminalText } from "../infrastructure/security/sanitize"
 import type { RuntimeEvent, UserRequest, UserResponse } from "../runtime/contracts/events"
 import type {
   AgentRuntime,
   BusyMode,
   RuntimeCapabilities,
+  RuntimeSubagent,
   SessionSummary,
 } from "../runtime/contracts/runtime"
 import { Composer } from "./components/Composer"
@@ -41,11 +38,9 @@ import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
 import { PermissionDialog } from "./overlays/PermissionDialog"
 import { useTheme } from "./theme-context"
-import { HermesRuntime } from "../runtime/adapters/hermes/adapter"
 import {
-  CLIENT_COMMANDS,
   resolveClientCommand,
-  type ClientCommandContext,
+  type ClientCommandUi,
   type PickerItem,
   type PickerSpec,
   type ModelPickerSpec,
@@ -55,8 +50,8 @@ import { WorkflowView } from "./overlays/WorkflowView"
 import { QACenter } from "./overlays/QACenter"
 import { GitView } from "./overlays/GitView"
 import { detectGates } from "../features/qa/detect"
+import { summarizeQaRun } from "../features/qa/summary"
 import { fixPrompt, runQa, type QaRun } from "../features/qa/runner"
-import { toEpochSeconds, type SubagentNode } from "../features/workflow/timeline"
 import { mentionFor } from "../features/sidebar/file-tree"
 import { MIN_TRANSCRIPT_COLUMNS, sidebarFits } from "../features/sidebar/layout"
 
@@ -154,8 +149,10 @@ export function App(props: AppProps) {
     }, motion.streamFlushMs)
   }, [])
 
+  // Notices carry runtime and tool text, and errors are often the raw message of a failed gateway call.
   const notice = useCallback(
-    (level: "info" | "warn" | "error" | "success", text: string) => dispatch({ type: "notice", level, text }),
+    (level: "info" | "warn" | "error" | "success", text: string) =>
+      dispatch({ type: "notice", level, text: sanitizeTerminalText(text) }),
     [],
   )
 
@@ -180,7 +177,7 @@ export function App(props: AppProps) {
     const offEvent = runtime.onEvent(enqueue)
     const offExit = runtime.onExit((reason) => {
       setConnection("offline")
-      setFatal(reason)
+      setFatal(sanitizeTerminalText(reason))
     })
     runtime.onRequest(
       (request) => new Promise<UserResponse>((resolve) => setRequests((rs) => [...rs, { request, resolve }])),
@@ -193,13 +190,10 @@ export function App(props: AppProps) {
         setCapabilities(caps)
         setConnection("ready")
         const handle = await loadSession(props.resume)
-        if (runtime instanceof HermesRuntime) {
-          // Same source the Hermes TUI reads: config.get full → paste_collapse_* (0 disables).
-          runtime
-            .request<{ config?: Record<string, unknown> }>("config.get", { key: "full" })
-            .then((r) => setPasteLimits(pasteLimitsFromConfig(r.config)))
-            .catch(() => {})
-        }
+        runtime
+          .pasteLimits?.()
+          .then(setPasteLimits)
+          .catch(() => {})
         runtime
           .listSessions(6)
           .then((all) => setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id)))
@@ -207,7 +201,7 @@ export function App(props: AppProps) {
         for (const w of props.configWarnings) notice("warn", w)
       } catch (error) {
         setConnection("offline")
-        setFatal(error instanceof Error ? error.message : String(error))
+        setFatal(sanitizeTerminalText(error instanceof Error ? error.message : String(error)))
       }
     })()
     return () => {
@@ -378,14 +372,10 @@ export function App(props: AppProps) {
       const resolved = resolveSlash(text)
       if (resolved.scope === "app") return runAppCommand(resolved.command, resolved.args)
       if (!sid) return notice("warn", "No active session yet.")
-      const client = runtime instanceof HermesRuntime ? resolveClientCommand(resolved.line) : null
-      if (client && runtime instanceof HermesRuntime) {
-        try {
-          await CLIENT_COMMANDS[client.name]!(client.args, clientContext(runtime, sid))
-        } catch (error) {
-          notice("error", `/${client.name}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-        return
+      try {
+        if (await runtime.runClientCommand?.(sid, resolved.line, clientUi(sid))) return
+      } catch (error) {
+        return notice("error", `${resolved.line}: ${error instanceof Error ? error.message : String(error)}`)
       }
       try {
         const result = await runtime.runCommand(sid, resolved.line)
@@ -403,10 +393,9 @@ export function App(props: AppProps) {
     return submitPrompt(sid, text)
   }
 
-  const clientContext = (hermes: HermesRuntime, sid: string): ClientCommandContext => ({
-    hermes,
-    sessionId: sid,
-    output: (command, text) => dispatch({ type: "command.output", command, output: text }),
+  const clientUi = (sid: string): ClientCommandUi => ({
+    output: (command, text) =>
+      dispatch({ type: "command.output", command, output: sanitizeTerminalText(text) }),
     notice,
     openPicker: (spec) => {
       setPicker(spec)
@@ -429,8 +418,7 @@ export function App(props: AppProps) {
         .then((cmds) => setPalette(buildPalette(cmds)))
         .catch(() => {})
     },
-    adoptSession: (result) => {
-      const handle = hermes.handleFromResult(result)
+    adoptSession: (handle) => {
       sessionRef.current = handle.id
       dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
     },
@@ -453,118 +441,44 @@ export function App(props: AppProps) {
     const controller = new AbortController()
     qaAbort.current = controller
     void runQa(props.cwd, detection.gates, setQaRun, { signal: controller.signal }).then((run) => {
-      const ran = run.results.filter((r) => r.status !== "skipped")
-      const failedGates = ran.filter((r) => r.status === "failed").map((r) => r.gate.name)
-      const passedCount = ran.filter((r) => r.status === "passed").length
-      notice(
-        failedGates.length ? "error" : "success",
-        failedGates.length
-          ? `QA: ${failedGates.join(", ")} failed · ${passedCount}/${ran.length} passed · /qa to inspect`
-          : `QA: all ${ran.length} gates passed · evidence in ${run.evidenceDir.replace(props.cwd + "/", "")}`,
-      )
+      const summary = summarizeQaRun(run)
+      notice(summary.level, summary.text)
     })
   }
 
+  // Each loader exists only when the runtime offers the method; the views then hide what it cannot show.
   const loadSubagents = useMemo(() => {
-    if (!(runtime instanceof HermesRuntime)) return undefined
-    return async (): Promise<SubagentNode[]> => {
+    if (!runtime.listSubagents) return undefined
+    return async (): Promise<RuntimeSubagent[]> => {
       const sid = sessionRef.current
-      if (!sid) return []
-      const r = await runtime.request<{
-        subagents?: {
-          subagent_id: string
-          parent_id?: string | null
-          depth?: number | null
-          goal?: string | null
-          status?: string | null
-          model?: string | null
-          tool_count?: number | null
-          last_tool?: string | null
-          started_at?: number | null
-        }[]
-      }>("subagent.list", { session_id: sid })
-      return (r.subagents ?? []).map((a) => ({
-        id: a.subagent_id,
-        parentId: a.parent_id ?? undefined,
-        depth: a.depth ?? 0,
-        goal: a.goal || a.subagent_id,
-        status: a.status ?? "unknown",
-        model: a.model ?? undefined,
-        toolCount: a.tool_count ?? undefined,
-        lastTool: a.last_tool ?? undefined,
-        startedAt: toEpochSeconds(a.started_at),
-      }))
+      if (!sid || !runtime.listSubagents) return []
+      return runtime.listSubagents(sid)
     }
   }, [runtime])
 
   const loadTail = useMemo(() => {
-    if (!(runtime instanceof HermesRuntime)) return undefined
+    if (!runtime.tailSubagent) return undefined
     return async (id: string) => {
       const sid = sessionRef.current
-      if (!sid) return { available: false, text: "", truncated: false }
-      const r = await runtime.request<{ available?: boolean; text?: string; truncated?: boolean }>(
-        "subagent.tail",
-        { session_id: sid, subagent_id: id },
-      )
-      return { available: !!r.available, text: r.text ?? "", truncated: !!r.truncated }
+      if (!sid || !runtime.tailSubagent) return { available: false, text: "", truncated: false }
+      return runtime.tailSubagent(sid, id)
     }
   }, [runtime])
 
   const interruptAgent = useMemo(() => {
-    if (!(runtime instanceof HermesRuntime)) return undefined
+    if (!runtime.interruptSubagent) return undefined
     return async (id: string) => {
       const sid = sessionRef.current
-      if (!sid) return
-      await runtime.request("subagent.interrupt", { session_id: sid, subagent_id: id })
+      if (!sid || !runtime.interruptSubagent) return
+      await runtime.interruptSubagent(sid, id)
     }
   }, [runtime])
 
   const runLoaders = useMemo(() => {
-    if (!(runtime instanceof HermesRuntime)) return {}
-    const toNode = (a: Record<string, unknown>): SubagentNode => ({
-      id: String(a.id ?? a.subagent_id ?? Math.random()),
-      parentId: typeof a.parentId === "string" ? a.parentId : undefined,
-      depth: typeof a.depth === "number" ? a.depth : 0,
-      goal: String(a.goal ?? a.id ?? "subagent"),
-      status: String(a.status ?? "unknown"),
-      model: typeof a.model === "string" ? a.model : undefined,
-      toolCount: typeof a.toolCount === "number" ? a.toolCount : undefined,
-      startedAt: toEpochSeconds(a.startedAt),
-      durationS: typeof a.durationSeconds === "number" ? a.durationSeconds : undefined,
-      outputTokens: typeof a.outputTokens === "number" ? a.outputTokens : undefined,
-      apiCalls: typeof a.apiCalls === "number" ? a.apiCalls : undefined,
-    })
+    if (!runtime.listSpawnTrees || !runtime.loadSpawnTree) return {}
     return {
-      loadRuns: async () => {
-        const r = await runtime.request<{ entries: { path: string; label?: string; started_at?: number }[] }>(
-          "spawn_tree.list",
-          { cross_session: true, limit: 30 },
-        )
-        return r.entries.map((e) => ({
-          path: e.path,
-          label: e.label ?? e.path,
-          startedAt: toEpochSeconds(e.started_at),
-        }))
-      },
-      loadRun: async (path: string) => {
-        const r = await runtime.request<{
-          subagents?: Record<string, unknown>[]
-          finished_at?: number | null
-        }>("spawn_tree.load", { path })
-        const treeEnd = toEpochSeconds(r.finished_at)
-        // A saved tree is a snapshot: "running" means it was running when saved, not now. Show it as
-        // incomplete and end its bar at the tree's own recorded end, never at the current time.
-        return (r.subagents ?? []).map(toNode).map((n) =>
-          n.status === "running" || n.status === "queued"
-            ? {
-                ...n,
-                status: "incomplete",
-                durationS:
-                  n.durationS ?? (treeEnd && n.startedAt ? Math.max(0, treeEnd - n.startedAt) : undefined),
-              }
-            : n,
-        )
-      },
+      loadRuns: async () => (runtime.listSpawnTrees ? runtime.listSpawnTrees(30) : []),
+      loadRun: async (path: string) => (runtime.loadSpawnTree ? runtime.loadSpawnTree(path) : []),
     }
   }, [runtime])
 

@@ -9,9 +9,13 @@ import type {
   CommandEntry,
   CommandResult,
   Completion,
+  ComposerPasteLimits,
   RuntimeCapabilities,
+  RuntimeSubagent,
   SessionHandle,
   SessionSummary,
+  SpawnTreeEntry,
+  SubagentTail,
   SubmitOutcome,
 } from "../../src/runtime/contracts/runtime"
 
@@ -26,9 +30,39 @@ export class FakeRuntime implements AgentRuntime {
   script: RuntimeEventBody[] = []
   /** Local process id the sidebar lists descendants of; unset means the runtime exposes none. */
   pid: number | undefined
+  /** Set to expose the optional subagent methods; left unset, the UI hides the subagent views. */
+  subagents: RuntimeSubagent[] | undefined
+  spawnTrees: SpawnTreeEntry[] = []
+  pastePolicy: ComposerPasteLimits | undefined
+  interruptedAgents: string[] = []
 
   processId() {
     return this.pid
+  }
+
+  /** Optional capability methods; undefined until enableSubagents() so the UI sees a runtime without them. */
+  listSubagents?: () => Promise<RuntimeSubagent[]>
+  tailSubagent?: (sessionId: string, subagentId: string) => Promise<SubagentTail>
+  interruptSubagent?: (sessionId: string, subagentId: string) => Promise<void>
+  listSpawnTrees?: () => Promise<SpawnTreeEntry[]>
+  loadSpawnTree?: (path: string) => Promise<RuntimeSubagent[]>
+  pasteLimits?: () => Promise<ComposerPasteLimits>
+
+  enableSubagents(agents: RuntimeSubagent[] = []) {
+    this.subagents = agents
+    this.listSubagents = async () => this.subagents ?? []
+    this.tailSubagent = async (_sid, id) => ({
+      available: true,
+      text: `transcript of ${id}`,
+      truncated: false,
+    })
+    this.interruptSubagent = async (_sid, id) => {
+      this.interruptedAgents.push(id)
+    }
+    this.listSpawnTrees = async () => this.spawnTrees
+    this.loadSpawnTree = async (path) =>
+      this.subagents ?? [{ id: path, depth: 0, goal: path, status: "done" }]
+    this.pasteLimits = async () => this.pastePolicy ?? { lines: 5, chars: 2000 }
   }
 
   async start(): Promise<RuntimeCapabilities> {

@@ -4,3 +4,4 @@ dist/
 .zynk/
 coverage/
 .scratch/
+__pycache__/

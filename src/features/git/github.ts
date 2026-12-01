@@ -77,7 +77,7 @@ const json = async <T>(argv: string[], cwd: string): Promise<T> =>
 
 const checksOf = (rollup: any[] | undefined): Check[] =>
   (rollup ?? []).map((c) => ({
-    name: String(c.name ?? c.context ?? "check"),
+    name: sanitizeTerminalText(String(c.name ?? c.context ?? "check")),
     status: String(c.status ?? c.state ?? "").toLowerCase(),
     conclusion: c.conclusion
       ? String(c.conclusion).toLowerCase()
@@ -102,8 +102,8 @@ export async function listPulls(cwd: string): Promise<PullSummary[]> {
   return rows.map((p) => ({
     number: p.number,
     title: sanitizeTerminalText(p.title),
-    author: p.author?.login ?? "",
-    branch: p.headRefName,
+    author: sanitizeTerminalText(p.author?.login ?? ""),
+    branch: sanitizeTerminalText(p.headRefName ?? ""),
     isDraft: !!p.isDraft,
     reviewDecision: p.reviewDecision || undefined,
     updatedAt: p.updatedAt,
@@ -126,8 +126,8 @@ export async function pullDetail(cwd: string, n: number): Promise<PullDetail> {
   return {
     number: p.number,
     title: sanitizeTerminalText(p.title),
-    author: p.author?.login ?? "",
-    branch: p.headRefName,
+    author: sanitizeTerminalText(p.author?.login ?? ""),
+    branch: sanitizeTerminalText(p.headRefName ?? ""),
     isDraft: !!p.isDraft,
     reviewDecision: p.reviewDecision || undefined,
     updatedAt: p.updatedAt,
@@ -135,7 +135,7 @@ export async function pullDetail(cwd: string, n: number): Promise<PullDetail> {
     body: sanitizeTerminalText(p.body ?? ""),
     state: p.state,
     mergeable: p.mergeable,
-    baseRefName: p.baseRefName,
+    baseRefName: sanitizeTerminalText(p.baseRefName ?? ""),
     additions: p.additions,
     deletions: p.deletions,
     changedFiles: p.changedFiles,
@@ -163,9 +163,9 @@ export async function listRuns(cwd: string): Promise<RunSummary[]> {
   return rows.map((r) => ({
     id: r.databaseId,
     title: sanitizeTerminalText(r.displayTitle),
-    workflow: r.workflowName,
+    workflow: sanitizeTerminalText(r.workflowName ?? ""),
     workflowId: r.workflowDatabaseId,
-    branch: r.headBranch,
+    branch: sanitizeTerminalText(r.headBranch ?? ""),
     event: r.event,
     status: r.status,
     conclusion: r.conclusion || undefined,
@@ -188,9 +188,9 @@ export async function runDetail(cwd: string, id: number): Promise<RunDetail> {
   return {
     id: r.databaseId,
     title: sanitizeTerminalText(r.displayTitle),
-    workflow: r.workflowName,
+    workflow: sanitizeTerminalText(r.workflowName ?? ""),
     workflowId: r.workflowDatabaseId,
-    branch: r.headBranch,
+    branch: sanitizeTerminalText(r.headBranch ?? ""),
     headSha: r.headSha,
     event: r.event,
     status: r.status,
@@ -199,14 +199,14 @@ export async function runDetail(cwd: string, id: number): Promise<RunDetail> {
     url: r.url,
     jobs: (r.jobs ?? []).map((j: any) => ({
       id: j.databaseId,
-      name: j.name,
+      name: sanitizeTerminalText(j.name ?? ""),
       status: j.status,
       conclusion: j.conclusion || undefined,
       startedAt: j.startedAt,
       completedAt: j.completedAt,
       steps: (j.steps ?? []).map((s: any) => ({
         number: s.number,
-        name: s.name,
+        name: sanitizeTerminalText(s.name ?? ""),
         status: s.status,
         conclusion: s.conclusion || undefined,
       })),
@@ -251,7 +251,7 @@ export async function jobNeeds(cwd: string, workflowId: number | undefined): Pro
     const doc = Bun.YAML.parse(await file.text()) as {
       jobs?: Record<string, { name?: string; needs?: string | string[] }>
     }
-    const nameOf = (id: string) => doc.jobs?.[id]?.name ?? id
+    const nameOf = (id: string) => sanitizeTerminalText(doc.jobs?.[id]?.name ?? id)
     for (const [id, job] of Object.entries(doc.jobs ?? {})) {
       const needs = job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs]
       out.set(nameOf(id), needs.map(nameOf))

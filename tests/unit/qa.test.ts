@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { detectGates } from "../../src/features/qa/detect"
 import { fixPrompt, runQa } from "../../src/features/qa/runner"
+import { evidenceRoot } from "../../src/infrastructure/configuration/paths"
 
 const project = (files: Record<string, string>) => {
   const dir = mkdtempSync(join(tmpdir(), "zynk-qa-"))
@@ -38,6 +39,7 @@ describe("detectGates", () => {
 describe("runQa", () => {
   test("passes only on exit 0, records evidence, skips optional gates", async () => {
     const dir = project({})
+    const evidenceBase = mkdtempSync(join(tmpdir(), "zynk-evidence-"))
     const run = await runQa(
       dir,
       [
@@ -46,11 +48,43 @@ describe("runQa", () => {
         { id: "opt", name: "Build", command: ["sh", "-c", "exit 1"], cwd: dir, optional: true },
       ],
       () => {},
+      { evidenceBase },
     )
     expect(run.results.map((r) => r.status)).toEqual(["passed", "failed", "skipped"])
+    expect(run.evidenceDir.startsWith(evidenceBase)).toBe(true)
+    expect(existsSync(join(dir, ".zynk"))).toBe(false)
     expect(run.results[1]!.exitCode).toBe(3)
     expect(readFileSync(run.results[1]!.logPath!, "utf8")).toContain("broken")
     expect(fixPrompt(run)).toContain("Bad")
     expect(fixPrompt(run)).not.toContain("### Ok")
+  })
+})
+
+describe("evidenceRoot", () => {
+  test("lives in the state folder, keyed by repository, never inside the repository", () => {
+    const env = { XDG_STATE_HOME: "/state" }
+    const a = evidenceRoot("/work/a/attlas", env)
+    expect(a.startsWith("/state/zynk/evidence/attlas-")).toBe(true)
+    expect(evidenceRoot("/other/attlas", env)).not.toBe(a)
+    expect(a.includes("/work/")).toBe(false)
+  })
+})
+
+describe("runQa cancel", () => {
+  test("stops the gate's whole process tree", async () => {
+    const dir = project({})
+    const marker = join(dir, "orphan-ran")
+    const controller = new AbortController()
+    const pending = runQa(
+      dir,
+      [{ id: "slow", name: "Slow", command: ["sh", "-c", `(sleep 1; touch ${marker}) & wait`], cwd: dir }],
+      (run) => {
+        if (run.results[0]?.status === "running") setTimeout(() => controller.abort(), 100)
+      },
+      { signal: controller.signal, evidenceBase: mkdtempSync(join(tmpdir(), "zynk-evidence-")) },
+    )
+    expect((await pending).results[0]!.status).toBe("cancelled")
+    await Bun.sleep(1500)
+    expect(existsSync(marker)).toBe(false)
   })
 })

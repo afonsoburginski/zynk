@@ -20,6 +20,14 @@ export class RpcError extends Error {
   }
 }
 
+/** A call the peer never answered, as opposed to one it answered with an error. */
+export class RpcTimeoutError extends RpcError {
+  constructor(method: string, limitMs: number) {
+    super(-32000, `${method} timed out after ${limitMs}ms`)
+    this.name = "RpcTimeoutError"
+  }
+}
+
 type Pending = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
@@ -75,7 +83,7 @@ export class JsonRpcPeer {
       const timer = limit
         ? setTimeout(() => {
             this.pending.delete(id)
-            reject(new RpcError(-32000, `${method} timed out after ${limit}ms`))
+            reject(new RpcTimeoutError(method, limit))
           }, limit)
         : undefined
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer })

@@ -27,6 +27,11 @@ export interface GitViewProps {
   notice: (level: "info" | "warn" | "error" | "success", text: string) => void
 }
 
+/** Keeps a list index inside its list after a move; an empty list stays at 0, never -1. */
+export function clampSelection(index: number, length: number): number {
+  return Math.max(0, Math.min(index, length - 1))
+}
+
 const ago = (iso: string) => {
   const s = (Date.now() - Date.parse(iso)) / 1000
   if (!Number.isFinite(s)) return ""
@@ -73,6 +78,8 @@ export function GitView(props: GitViewProps) {
   const [ghError, setGhError] = useState<string | null | undefined>(undefined)
   const [armed, setArmed] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  // Lives here, not in the changes tab, so the tab keys can stand down while a commit message is typed.
+  const [composing, setComposing] = useState(false)
 
   useEffect(() => {
     void git.repoRoot(props.cwd).then(setRoot)
@@ -106,7 +113,20 @@ export function GitView(props: GitViewProps) {
     } else setArmed(key)
   }
 
-  const shared = { theme, inner, leftW, rightW, bodyH, act, confirm, armed, setArmed, props }
+  const shared = {
+    theme,
+    inner,
+    leftW,
+    rightW,
+    bodyH,
+    act,
+    confirm,
+    armed,
+    setArmed,
+    composing,
+    setComposing,
+    props,
+  }
 
   return (
     <box
@@ -149,7 +169,14 @@ export function GitView(props: GitViewProps) {
             <ActionsTab root={root} {...shared} />
           )}
         </box>
-        <TabKeys tab={tab} setTab={setTab} onClose={props.onClose} armed={armed} setArmed={setArmed} />
+        <TabKeys
+          tab={tab}
+          setTab={setTab}
+          onClose={props.onClose}
+          armed={armed}
+          setArmed={setArmed}
+          composing={composing}
+        />
       </box>
     </box>
   )
@@ -161,9 +188,12 @@ function TabKeys(p: {
   onClose: () => void
   armed: string | null
   setArmed: (v: string | null) => void
+  composing: boolean
 }) {
   const { theme } = useTheme()
   useKeyboard((key) => {
+    // A commit message is being typed: tab and digits are text, and esc belongs to the composer.
+    if (p.composing) return
     if (key.name === "tab") {
       const i = TABS.findIndex((t) => t.id === p.tab)
       p.setTab(TABS[(i + (key.shift ? TABS.length - 1 : 1)) % TABS.length]!.id)
@@ -179,7 +209,11 @@ function TabKeys(p: {
   })
   return (
     <text fg={p.armed ? theme.warning : theme.subtle}>
-      {p.armed ? "press the same key again to confirm · esc cancels" : "tab / 1 2 3 switch · esc close"}
+      {p.composing
+        ? "type the commit message · enter commit · esc cancel"
+        : p.armed
+          ? "press the same key again to confirm · esc cancels"
+          : "tab / 1 2 3 switch · esc close"}
     </text>
   )
 }
@@ -194,6 +228,8 @@ type Shared = {
   confirm: (key: string, run: () => void) => void
   armed: string | null
   setArmed: (v: string | null) => void
+  composing: boolean
+  setComposing: (v: boolean) => void
   props: GitViewProps
 }
 
@@ -218,7 +254,7 @@ function List<T>(p: {
       height={p.height}
       onMouseScroll={(e) => {
         if (!e.scroll) return
-        p.onPick(Math.max(0, Math.min(p.items.length - 1, p.sel + (e.scroll.direction === "up" ? -1 : 1))))
+        p.onPick(clampSelection(p.sel + (e.scroll.direction === "up" ? -1 : 1), p.items.length))
       }}
     >
       {p.items.slice(start, start + p.height).map((item, j) => {
@@ -280,16 +316,26 @@ function StatusMark({ status }: { status: NodeStatus }) {
 
 /* ───────────────────────────── Changes ───────────────────────────── */
 
-function ChangesTab({ root, theme, leftW, rightW, bodyH, act, confirm, props }: Shared & { root: string }) {
+function ChangesTab({
+  root,
+  theme,
+  leftW,
+  rightW,
+  bodyH,
+  act,
+  confirm,
+  composing,
+  setComposing,
+  props,
+}: Shared & { root: string }) {
   const status = useAsync(() => git.repoStatus(root), [root], 4000)
   const commits = useAsync(() => git.recentCommits(root, 6), [root])
   const [sel, setSel] = useState(0)
   const [stagedView, setStagedView] = useState<boolean | null>(null)
   const [scroll, setScroll] = useState(0)
-  const [composing, setComposing] = useState(false)
   const [message, setMessage] = useState("")
   const files = status.data?.files ?? []
-  const file = files[Math.min(sel, Math.max(0, files.length - 1))]
+  const file = files[clampSelection(sel, files.length)]
   const hasStaged = !!file && file.staged !== "." && !file.untracked
   const hasUnstaged = !!file && (file.unstaged !== "." || file.untracked)
   const showStaged = stagedView ?? (hasStaged && !hasUnstaged)
@@ -325,8 +371,8 @@ function ChangesTab({ root, theme, leftW, rightW, bodyH, act, confirm, props }: 
       }
       return
     }
-    if (key.name === "down" || key.sequence === "j") return pick(Math.min(files.length - 1, sel + 1))
-    if (key.name === "up" || key.sequence === "k") return pick(Math.max(0, sel - 1))
+    if (key.name === "down" || key.sequence === "j") return pick(clampSelection(sel + 1, files.length))
+    if (key.name === "up" || key.sequence === "k") return pick(clampSelection(sel - 1, files.length))
     if (key.name === "pagedown") return setScroll((s) => s + bodyH - 4)
     if (key.name === "pageup") return setScroll((s) => Math.max(0, s - (bodyH - 4)))
     if (key.name === "space" && file) {
@@ -493,13 +539,14 @@ function PullsTab({ root, theme, leftW, rightW, bodyH, act, confirm }: Shared & 
   const [sel, setSel] = useState(0)
   const [scroll, setScroll] = useState(0)
   const pulls = list.data ?? []
-  const pr = pulls[Math.min(sel, Math.max(0, pulls.length - 1))]
+  const pr = pulls[clampSelection(sel, pulls.length)]
   const detail = useAsync(pr ? () => gh.pullDetail(root, pr.number) : null, [root, pr?.number])
 
   useKeyboard((key) => {
     if (key.name === "down" || key.sequence === "j")
-      return (setSel(Math.min(pulls.length - 1, sel + 1)), setScroll(0))
-    if (key.name === "up" || key.sequence === "k") return (setSel(Math.max(0, sel - 1)), setScroll(0))
+      return (setSel(clampSelection(sel + 1, pulls.length)), setScroll(0))
+    if (key.name === "up" || key.sequence === "k")
+      return (setSel(clampSelection(sel - 1, pulls.length)), setScroll(0))
     if (key.name === "pagedown") return setScroll((s) => s + bodyH - 4)
     if (key.name === "pageup") return setScroll((s) => Math.max(0, s - (bodyH - 4)))
     if (key.sequence === "o" && pr) return void act("Opening", () => gh.openInBrowser(root, "pr", pr.number))
@@ -608,7 +655,7 @@ function ActionsTab({ root, theme, leftW, rightW, bodyH, act, confirm, props }: 
   const [scroll, setScroll] = useState<number | null>(null)
   const [log, setLog] = useState<{ id: number; lines: string[] } | null>(null)
   const runs = list.data ?? []
-  const run = runs[Math.min(sel, Math.max(0, runs.length - 1))]
+  const run = runs[clampSelection(sel, runs.length)]
   const live = run && run.status !== "completed"
   const detail = useAsync(
     run ? () => gh.runDetail(root, run.id) : null,
@@ -639,10 +686,10 @@ function ActionsTab({ root, theme, leftW, rightW, bodyH, act, confirm, props }: 
   }
 
   useKeyboard((key) => {
-    if (key.name === "down" || key.sequence === "j") return pick(Math.min(runs.length - 1, sel + 1))
-    if (key.name === "up" || key.sequence === "k") return pick(Math.max(0, sel - 1))
-    if (key.name === "right" && d) return setJobSel((j) => Math.min(d.jobs.length - 1, j + 1))
-    if (key.name === "left" && d) return setJobSel((j) => Math.max(0, j - 1))
+    if (key.name === "down" || key.sequence === "j") return pick(clampSelection(sel + 1, runs.length))
+    if (key.name === "up" || key.sequence === "k") return pick(clampSelection(sel - 1, runs.length))
+    if (key.name === "right" && d) return setJobSel((j) => clampSelection(j + 1, d.jobs.length))
+    if (key.name === "left" && d) return setJobSel((j) => clampSelection(j - 1, d.jobs.length))
     if (key.name === "pagedown") return setScroll((s) => (s ?? 0) + bodyH - 4)
     if (key.name === "pageup") return setScroll((s) => Math.max(0, (s ?? 0) - (bodyH - 4)))
     if (key.sequence === "g") return setView((v) => (v === "graph" ? "jobs" : "graph"))
@@ -668,7 +715,7 @@ function ActionsTab({ root, theme, leftW, rightW, bodyH, act, confirm, props }: 
   })
 
   const viewH = bodyH - 2
-  const job = d?.jobs[Math.min(jobSel, Math.max(0, d.jobs.length - 1))]
+  const job = d?.jobs[clampSelection(jobSel, d?.jobs.length ?? 0)]
   const lines: { text: string; fg: string }[] = []
   if (d && view === "jobs") {
     for (const [i, j] of d.jobs.entries()) {

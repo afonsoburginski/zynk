@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { stateDir } from "../configuration/paths"
 import { redactSecrets } from "../security/sanitize"
 
 export interface Logger {
@@ -9,7 +9,7 @@ export interface Logger {
 }
 
 /** The TUI owns stdout, so diagnostics go to a file; credentials are redacted before writing. */
-export function createFileLogger(dir = join(homedir(), ".local", "state", "zynk")): Logger {
+export function createFileLogger(dir = stateDir()): Logger {
   const path = join(dir, "zynk.log")
   try {
     mkdirSync(dir, { recursive: true })

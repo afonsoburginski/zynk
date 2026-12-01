@@ -4,48 +4,18 @@
  * calls the same gateway method with the same parameters as `ui-tui/src/app/slash/commands/*`.
  * Commands not listed here still go to `slash.exec`.
  */
-import type { SessionInfo } from "../../runtime/contracts/events"
+import type {
+  ClientCommandUi,
+  ModelPickerSpec,
+  PickerItem,
+  PickerModel,
+  PickerProvider,
+  PickerSpec,
+} from "../../runtime/contracts/client-commands"
 import type { ClientCommandMethod } from "../../runtime/adapters/hermes/wire"
+import { sanitizeTerminalText } from "../../infrastructure/security/sanitize"
 
-export interface PickerItem {
-  id: string
-  label: string
-  detail?: string
-  hint?: string
-  group?: string
-  disabled?: boolean
-  value: string
-}
-
-export interface PickerSpec {
-  title: string
-  items: PickerItem[]
-  placeholder?: string
-  footer?: string
-  initialId?: string
-  onSelect: (item: PickerItem) => void | Promise<void>
-}
-
-export interface PickerModel {
-  id: string
-  featured: boolean
-  reasoning: boolean
-  fast: boolean
-}
-
-export interface PickerProvider {
-  slug: string
-  name: string
-  authenticated: boolean
-  keyEnv?: string
-  models: PickerModel[]
-}
-
-export interface ModelPickerSpec {
-  current: { model: string; provider: string }
-  providers: PickerProvider[]
-  onSwitch: (model: string, provider: string, global: boolean) => Promise<void>
-}
+export type { ClientCommandUi, ModelPickerSpec, PickerItem, PickerModel, PickerProvider, PickerSpec }
 
 export interface HermesRequester {
   request<T = Record<string, unknown>>(
@@ -55,17 +25,10 @@ export interface HermesRequester {
   ): Promise<T>
 }
 
-export interface ClientCommandContext {
+/** What a client command runs with: the UI hooks plus the runtime's requester and session. */
+export interface ClientCommandContext extends Omit<ClientCommandUi, "adoptSession"> {
   hermes: HermesRequester
   sessionId: string
-  output: (command: string, text: string) => void
-  notice: (level: "info" | "warn" | "error" | "success", text: string) => void
-  openPicker: (spec: PickerSpec) => void
-  openModelPicker: (spec: ModelPickerSpec) => void
-  submitPrompt: (text: string) => Promise<void>
-  updateInfo: (info: Partial<SessionInfo>) => void
-  lastUserText: () => string | undefined
-  refreshCommands: () => void
   /** Switches the UI to a session the gateway just created (session.branch result). */
   adoptSession: (result: unknown) => void
 }
@@ -147,21 +110,25 @@ const model: Handler = async (args, ctx) => {
     { session_id: ctx.sessionId, include_unconfigured: true },
     60_000,
   )
+  // Provider and model names are rendered in the picker, so they are sanitized here, where they arrive.
   const providers: PickerProvider[] = r.providers
     .map((p) => {
       const featured = new Set(p.featured_models ?? [])
       const ids = p.models?.length ? p.models : (p.featured_models ?? [])
       return {
-        slug: p.slug,
-        name: p.name,
+        slug: sanitizeTerminalText(p.slug),
+        name: sanitizeTerminalText(p.name),
         authenticated: p.authenticated !== false,
-        keyEnv: p.key_env ?? undefined,
-        models: ids.map((id) => ({
-          id,
-          featured: featured.has(id),
-          reasoning: !!p.capabilities?.[id]?.reasoning,
-          fast: !!p.capabilities?.[id]?.fast,
-        })),
+        keyEnv: p.key_env ? sanitizeTerminalText(p.key_env) : undefined,
+        models: ids.map((raw) => {
+          const id = sanitizeTerminalText(raw)
+          return {
+            id,
+            featured: featured.has(raw),
+            reasoning: !!p.capabilities?.[raw]?.reasoning,
+            fast: !!p.capabilities?.[raw]?.fast,
+          }
+        }),
       }
     })
     // Current provider first, then connected ones by size; Hermes' own order breaks ties.
@@ -171,7 +138,7 @@ const model: Handler = async (args, ctx) => {
         Number(b.authenticated && b.models.length > 0) - Number(a.authenticated && a.models.length > 0),
     )
   ctx.openModelPicker({
-    current: { model: r.model ?? "", provider: r.provider ?? "" },
+    current: { model: sanitizeTerminalText(r.model ?? ""), provider: sanitizeTerminalText(r.provider ?? "") },
     providers,
     onSwitch: (id, slug, global) =>
       switchModel(ctx, `${id} --provider ${slug} ${global ? "--global" : "--session"}`),

@@ -246,3 +246,58 @@ export const SudoRequestWire = z.looseObject({
   session_id: z.string(),
   command: z.string().optional(),
 })
+
+export const SubagentListWire = z.looseObject({
+  subagents: z
+    .array(
+      z.looseObject({
+        subagent_id: z.string(),
+        parent_id: optStr,
+        depth: optNum,
+        goal: optStr,
+        status: optStr,
+        model: optStr,
+        tool_count: optNum,
+        last_tool: optStr,
+        started_at: optNum,
+      }),
+    )
+    .nullish(),
+})
+
+export const SubagentTailWire = z.looseObject({
+  available: z.boolean().nullish(),
+  text: optStr,
+  truncated: z.boolean().nullish(),
+})
+
+export const SpawnTreeListWire = z.looseObject({
+  entries: z.array(z.looseObject({ path: z.string(), label: optStr, started_at: optNum })).nullish(),
+})
+
+/** Saved spawn trees carry their agents in camelCase, unlike the live subagent.list rows. */
+export const SpawnTreeLoadWire = z.looseObject({
+  subagents: z
+    .array(
+      z.looseObject({
+        id: optStr,
+        subagent_id: optStr,
+        parentId: optStr,
+        depth: optNum,
+        goal: optStr,
+        status: optStr,
+        model: optStr,
+        toolCount: optNum,
+        startedAt: optNum,
+        durationSeconds: optNum,
+        outputTokens: optNum,
+        apiCalls: optNum,
+      }),
+    )
+    .nullish(),
+  finished_at: optNum,
+})
+
+export const ConfigFullWire = z.looseObject({
+  config: z.record(z.string(), z.unknown()).nullish(),
+})
