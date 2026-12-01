@@ -44,6 +44,11 @@ const NEWLINE_BINDINGS = [
   { name: "j", ctrl: true, action: "newline" as const },
 ]
 
+function endsLineWithBackslash(input: TextareaRenderable | null): boolean {
+  if (!input) return false
+  return input.plainText.slice(0, input.cursorOffset).endsWith("\\")
+}
+
 function currentMention(text: string): string | null {
   const match = text.match(/(?:^|\s)@([^\s]*)$/)
   return match ? match[1]! : null
@@ -204,6 +209,13 @@ export function Composer(props: ComposerProps) {
       return
     }
     const open = suggestions.length > 0
+    if (key.name === "return" && !key.shift && !key.meta && endsLineWithBackslash(ref.current)) {
+      // A trailing backslash continues the line, for terminals that send shift+enter as plain enter.
+      key.preventDefault()
+      ref.current?.deleteCharBackward()
+      ref.current?.newLine()
+      return
+    }
     if (open && (key.name === "down" || (key.ctrl && key.name === "n"))) {
       key.preventDefault()
       setSelected((s) => (s + 1) % suggestions.length)

@@ -34,6 +34,26 @@ if ! command -v bun >/dev/null 2>&1; then
   command -v bun >/dev/null 2>&1 || fail "Bun did not install; see https://bun.sh"
 fi
 
+# Bun's own installer edits the shell profile only on a fresh install, and not every shell it
+# detects; make sure the login shell finds bun and zynk in new terminals.
+persist_path() {
+  case "$(basename "${SHELL:-sh}")" in
+    zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" line="export PATH=\"$BUN_INSTALL/bin:\$PATH\"" ;;
+    bash) rc="$HOME/.bashrc" line="export PATH=\"$BUN_INSTALL/bin:\$PATH\"" ;;
+    fish) rc="$HOME/.config/fish/config.fish" line="fish_add_path \"$BUN_INSTALL/bin\"" ;;
+    *) rc="$HOME/.profile" line="export PATH=\"$BUN_INSTALL/bin:\$PATH\"" ;;
+  esac
+  if [ -f "$rc" ] && {
+    grep -Fq "$BUN_INSTALL/bin" "$rc" || grep -Fq "\$HOME${BUN_INSTALL#"$HOME"}/bin" "$rc" || grep -Fq 'BUN_INSTALL/bin' "$rc"
+  }; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$rc")"
+  printf '\n# bun (added by the Zynk installer)\n%s\n' "$line" >>"$rc"
+  say "Added $BUN_INSTALL/bin to PATH in $rc"
+}
+persist_path
+
 REPO="afonsoburginski/zynk"
 SOURCE="${ZYNK_SOURCE:-}"
 if [ -z "$SOURCE" ]; then

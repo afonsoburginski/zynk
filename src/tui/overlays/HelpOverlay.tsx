@@ -4,7 +4,7 @@ import { useTheme } from "../theme-context"
 
 export const SHORTCUTS: [string, string][] = [
   ["enter", "Send message"],
-  ["shift+enter / ctrl+j", "New line"],
+  ["shift+enter / ctrl+j / \\ enter", "New line"],
   ["↑ / ↓", "Prompt history (at start/end of input)"],
   ["/", "Commands; tab completes"],
   ["@", "Reference a file or directory"],
