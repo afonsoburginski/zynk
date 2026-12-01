@@ -1,7 +1,7 @@
 ---
 name: zynk-test-plan
 description: "Derive what to test from a finished diff: risk per change, test type per risk, minimal set, one gate run."
-version: 1.0.0
+version: 1.0.1
 author: Zynk
 license: MIT
 platforms: [linux, macos]
@@ -21,14 +21,14 @@ Run after implementation is complete (phase 4 of `zynk-dev-method`), never per s
 
 ## 2. Pick the level per change
 
-| Change | Test level | Why |
-| --- | --- | --- |
-| Pure logic (parsers, reducers, math, mapping) | Unit | Fast, exhaustive over edge cases |
-| UI component or terminal frame | Component/snapshot (test renderer) | Proves layout and key handling |
-| Boundary with another system (RPC, HTTP, DB, queue, CLI) | Contract, then integration | Contract catches renamed methods or fields; integration proves the real path |
-| User flow across several parts | End-to-end or a scripted live run | Only when the flow itself changed |
-| Config, docs, copy | None, or a load/parse check | Avoid ceremony |
-| Bug fix | A regression test that fails before the fix | Proves the fix and pins it |
+| Change                                                   | Test level                                  | Why                                                                          |
+| -------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
+| Pure logic (parsers, reducers, math, mapping)            | Unit                                        | Fast, exhaustive over edge cases                                             |
+| UI component or terminal frame                           | Component/snapshot (test renderer)          | Proves layout and key handling                                               |
+| Boundary with another system (RPC, HTTP, DB, queue, CLI) | Contract, then integration                  | Contract catches renamed methods or fields; integration proves the real path |
+| User flow across several parts                           | End-to-end or a scripted live run           | Only when the flow itself changed                                            |
+| Config, docs, copy                                       | None, or a load/parse check                 | Avoid ceremony                                                               |
+| Bug fix                                                  | A regression test that fails before the fix | Proves the fix and pins it                                                   |
 
 For each item list: happy path, the failure paths the code handles, and boundaries (empty, max, invalid). Skip what an existing test already covers; name that test.
 
@@ -38,7 +38,7 @@ Write all missing tests first. Then run the gate a single time and collect every
 
 ## 4. Evidence
 
-Keep the gate output (Zynk QA Center stores it in `.zynk/evidence/<run>/`). The final report cites pass/fail counts from that run. A claim without a run is not a result.
+Keep the gate output (the Zynk QA Center stores it outside the repository, under `~/.local/state/zynk/evidence/<repo>-<hash>/<run>/`). The final report cites pass/fail counts from that run. A claim without a run is not a result.
 
 ## Heavy suites
 

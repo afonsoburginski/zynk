@@ -74,7 +74,9 @@ export const ConfigSchema = z.object({
         .default(["model", "context", "cwd", "branch"]),
     })
     .default({ items: ["model", "context", "cwd", "branch"] }),
-  /** Optional right-hand panel: metrics, file tree, process tree and shortcuts. Off by default. */
+  /** Once a day, look for a newer Zynk on npm and a newer Hermes release, and say so. */
+  updates: z.object({ check: z.boolean().default(true) }).default({ check: true }),
+  /** Optional right-hand panel: activity, changes, session and shortcuts. Off by default. */
   sidebar: SidebarSchema.default({
     enabled: false,
     width: SIDEBAR_WIDTH_DEFAULT,

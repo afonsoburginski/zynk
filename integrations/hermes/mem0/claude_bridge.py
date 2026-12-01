@@ -1,11 +1,12 @@
 """OpenAI-compatible endpoint that answers through Hermes' auxiliary client.
 
-mem0's OSS SDK only speaks to an LLM through an API key, while this Hermes reaches Claude through the
-Claude Code OAuth login. The bridge lets mem0 extract facts with Claude anyway: each
-``/v1/chat/completions`` request becomes one ``call_llm`` on the auxiliary task ``mem0_extract``, so
-the model is chosen in Hermes config (``auxiliary.mem0_extract``) and the credential never leaves
-Hermes. Listens on loopback only, and since loopback is open to every local process, each request
-must carry the key in ``$HERMES_HOME/mem0-bridge.key`` (written by ``install.sh``, also set as the mem0
+mem0's OSS SDK only speaks to an LLM through an OpenAI-style API key, while Hermes may reach its
+models through other credentials (an OAuth login, a local server). The bridge lets mem0 extract facts
+with whatever Hermes is configured to use: each ``/v1/chat/completions`` request becomes one
+``call_llm`` on the auxiliary task ``mem0_extract``, so the model is chosen in Hermes config
+(``auxiliary.mem0_extract``) and the credential never leaves Hermes. (The file keeps its historical
+name.) Listens on loopback only, and since loopback is open to every local process, each request
+must carry the key in ``$HERMES_HOME/mem0-bridge.key`` (written by ``zynk setup memory``, also set as the mem0
 ``api_key``). Run it with the Hermes interpreter (see ``claude-bridge.sh``).
 """
 
@@ -139,6 +140,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if API_KEY is None:
-        print(f"[mem0-bridge] WARNING: {KEY_FILE} missing, any local process can use this bridge; rerun install.sh", file=sys.stderr, flush=True)
+        print(f"[mem0-bridge] WARNING: {KEY_FILE} missing, any local process can use this bridge; run zynk setup memory", file=sys.stderr, flush=True)
     print(f"[mem0-bridge] listening on http://{HOST}:{PORT}/v1 (task {TASK})", file=sys.stderr, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

@@ -1,7 +1,7 @@
 ---
 name: zynk-orchestration
 description: "When and how to split work across subagents and kanban workers: briefs, task graphs (DAG), waves, verification."
-version: 1.0.0
+version: 1.0.1
 author: Zynk
 license: MIT
 platforms: [linux, macos]
@@ -35,7 +35,7 @@ For anything with more than three steps, draw the graph before running it:
 Run it in one of two ways:
 
 1. **In-session waves** with `delegate_task` (one call with several `tasks`), when the whole graph fits in this session. Track each node as a todo item.
-2. **Hermes kanban** when the graph is long-running or should survive the session: `kanban_create` one card per node with `parents` set to its dependencies (a card stays in todo until every parent is done), `assignee` the profile best suited (for example `research` for web research), and use `kanban_comment` and `kanban_attach` for outputs. The dispatcher runs ready cards in parallel up to its limits.
+2. **Hermes kanban** when the graph is long-running or should survive the session: `kanban_create` one card per node with `parents` set to its dependencies (a card stays in todo until every parent is done), `assignee` the profile best suited (for example a research profile, if one exists), and use `kanban_comment` and `kanban_attach` for outputs. The dispatcher runs ready cards in parallel up to its limits.
 
 ## Verify every wave
 

@@ -6,8 +6,9 @@
 │   │ dispatch                                  │        │  tui_gateway.entry       │
 │ features/   conversation reducer, commands,   │        │   ├─ sessions            │
 │             composer history (pure)           │        │   ├─ AIAgent + tools     │
-│   │ RuntimeEvent / UserRequest                │ stdio  │   ├─ approvals           │
-│ runtime/contracts   AgentRuntime interface    │◀──────▶│   └─ slash worker        │
+│   │ RuntimeEvent / UserRequest                │ WS or  │   ├─ approvals           │
+│ runtime/contracts   AgentRuntime interface    │ stdio  │   └─ slash worker        │
+│                                               │◀──────▶│                          │
 │ runtime/adapters/hermes                       │ JSON-  │                          │
 │   peer · wire (Zod) · normalize · locate      │ RPC    └──────────────────────────┘
 │ headless/   non-interactive runner            │
@@ -26,7 +27,9 @@
   - `locate.ts` — finds the Hermes root and interpreter by reading the `hermes` launcher.
 - **Features** (`src/features`): pure state. `conversationReducer` builds the transcript from runtime events; `registry.ts` merges Zynk and Hermes commands with collision handling and fuzzy ranking.
 - **TUI** (`src/tui`): React on OpenTUI. `App` owns runtime wiring, an event queue flushed every 33 ms (one render per batch), the request queue and overlays.
-- **Sidebar** (`src/features/sidebar` for logic, `src/tui/components/sidebar` for views): metrics derived from conversation state, a git-aware file tree from `git ls-files` and `git status`, and the gateway's process tree from `ps`. No gateway method or event was added; subagent counts reuse `subagent.list`.
+- **Transport**: Zynk attaches to the profile's running Hermes gateway over WebSocket (`hermes gateway attach --json`, subprotocol `hermes-gateway-v1`) and falls back to a private stdio gateway. See HERMES_INTEGRATION.md.
+- **Sidebar** (`src/features/sidebar` for logic, `src/tui/components/sidebar` for views): activity from runtime events and rosters (`subagent.*`, `subagent.list`, `process.list`, `terminal.close`), changes from `git status` and `git diff --numstat HEAD`, session figures from usage and `todo.updated`, and the gateway's OS process tree from `ps` on demand.
+- **Setup** (`src/features/setup`): `zynk setup` and `zynk update`. Each step (`hermes`, `skills`, `memory`, `rag`, `distill`) checks and applies itself idempotently through the `hermes` CLI, Docker and the user service manager; it never calls the gateway.
 - **Headless** (`src/headless`): same adapter, no renderer; emits text, a final JSON object, or JSONL events.
 
 ## Event flow

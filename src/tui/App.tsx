@@ -22,6 +22,7 @@ import {
 } from "../features/conversation/store"
 import { summarizeQa } from "../features/sidebar/metrics"
 import { useRuntimeRoster } from "./use-runtime-roster"
+import { checkForUpdates } from "../features/setup/update-check"
 import { isRunning } from "../features/workflow/timeline"
 import { compactTailLine, type ActivityItem } from "../features/sidebar/activity"
 import type { ChangedFile } from "../features/sidebar/changes"
@@ -201,6 +202,8 @@ export function App(props: AppProps) {
         setCapabilities(caps)
         setConnection("ready")
         const handle = await loadSession(props.resume)
+        if (props.config.updates.check)
+          void checkForUpdates(props.version).then((text) => text && notice("info", text))
         runtime
           .pasteLimits?.()
           .then(setPasteLimits)

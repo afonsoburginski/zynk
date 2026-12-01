@@ -1,7 +1,7 @@
 ---
 name: zynk-memory
-description: "Memory and retrieval (RAG) order: mem0 recall, past sessions, project notes, code; what to store and what never to store."
-version: 1.0.0
+description: "Memory and retrieval (RAG) order: mem0 recall, past sessions, project notes, code index, code; what to store and what never to store."
+version: 1.1.0
 author: Zynk
 license: MIT
 platforms: [linux, macos]
@@ -18,8 +18,9 @@ metadata:
 1. **mem0 automatic recall.** Relevant facts are injected before each answer. Read them first; they hold preferences, conventions and decisions from earlier sessions.
 2. **`mem0_search`** when the recall did not cover the question (a project name, a tool, a past decision). Search by meaning, in English or the user's language.
 3. **`session_search`** for "what did we do / decide last time": past conversations, summarized.
-4. **Project knowledge sources** configured as MCP servers or skills (a personal dataset, notes, docs). Use the project's own index note first, never a full sweep.
-5. **The code.** It always wins: a note or memory that contradicts the code is wrong; fix or delete the memory (`mem0_update` / `mem0_delete`).
+4. **Project knowledge sources** configured as MCP servers or skills (a documentation or notes index, a project wiki). Use the project's own index note first, never a full sweep.
+5. **The code index (memo).** When the memo MCP server is registered (`zynk setup rag`), use `memo_list_keys` and `memo_get_value` to read the project's architecture, interfaces and recorded decisions before reading many files. The index can lag behind the code.
+6. **The code.** It always wins: a note or memory that contradicts the code is wrong; fix or delete the memory (`mem0_update` / `mem0_delete`).
 
 Stop as soon as the question is answered; retrieval is a means, not a ritual.
 

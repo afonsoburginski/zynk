@@ -8,7 +8,7 @@
       "provider": "openai",
       "config": {
         "model": "mem0_extract",
-        "api_key": "set-by-install.sh",
+        "api_key": "set-by-zynk-setup",
         "openai_base_url": "http://127.0.0.1:8765/v1",
         "temperature": 0
       }

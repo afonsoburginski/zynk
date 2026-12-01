@@ -24,3 +24,10 @@ jobs:
       - run: bun run typecheck
       # Contract tests skip without a Hermes install; integration tests are opt-in.
       - run: bun test
+      - name: Installer script parses
+        run: sh -n install.sh
+      - name: Installs from the packed tarball
+        run: |
+          npm pack
+          BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g ./zynk-*.tgz
+          "$RUNNER_TEMP/bun-global/bin/zynk" --version

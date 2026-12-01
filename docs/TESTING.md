@@ -12,13 +12,13 @@
 
 `FakeRuntime` proves UI behavior only. Compatibility claims rest on the contract and integration tests.
 
-## Current results (2026-11-29, macOS ARM64)
+## Current results (2026-12-01, Linux x64)
 
-- `bun test`: 36 pass, 0 fail.
-- `bun run test:integration`: 1 pass (8.4 s, real model).
+- `bun test`: 190 pass, 1 skip, 0 fail.
+- `bun run test:integration`: 1 pass (26 s, real model, gateway attached over WebSocket).
+- CI also installs the packed tarball with `bun add -g` and runs `zynk --version`.
 
 ## Gaps
 
 - No PTY-level test against a real terminal emulator yet (tmux, iTerm2, Kitty behaviors, bracketed paste over a real PTY).
-- Linux not yet exercised; CI matrix includes it.
 - Approval, clarify, secret and sudo flows are tested against `FakeRuntime`, not yet triggered from a real Hermes turn.

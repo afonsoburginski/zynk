@@ -4,14 +4,20 @@ import { ExitCode, runHeadless, type ApprovalPolicy, type OutputFormat } from ".
 import { HermesRuntime } from "../runtime/adapters/hermes/adapter"
 import { createFileLogger } from "../infrastructure/logging/logger"
 
-const VERSION = "0.1.0"
+import { VERSION } from "./version"
+import { parseStepNames, runSetup } from "../features/setup/run-setup"
+import { runUpdate } from "../features/setup/run-update"
+import { SetupError } from "../features/setup/step"
 
-const HELP = `zynk ${VERSION} — agentic terminal for Hermes Agent
+const HELP = `zynk ${VERSION}: agentic terminal for Hermes Agent
 
 Usage
   zynk                            Start the interactive TUI
   zynk -p "prompt"                Run one turn headlessly and exit
   zynk --resume <id>              Resume a stored session
+  zynk setup [step...] [--yes]    Install the Zynk pack for Hermes (hermes, skills, memory, rag, distill)
+  zynk setup --check              Report what is installed
+  zynk update                     Update Zynk, Hermes and the installed pack
 
 Options
   -p, --print <prompt>            Headless prompt (use "-" to read stdin)
@@ -25,7 +31,33 @@ Options
 
 Exit codes: 0 ok · 1 turn error · 2 usage · 3 runtime unavailable · 4 interrupted · 5 timeout`
 
+/** `zynk setup` and `zynk update`, which take their own arguments. */
+async function subcommand(name: string, args: string[]): Promise<number> {
+  const cwd = process.cwd()
+  if (name === "update") return runUpdate(cwd)
+  const flags = new Set(args.filter((a) => a.startsWith("-")))
+  const unknown = [...flags].filter((f) => !["--yes", "-y", "--check"].includes(f))
+  if (unknown.length) {
+    process.stderr.write(`zynk setup: unknown option ${unknown.join(", ")}\n`)
+    return ExitCode.usage
+  }
+  try {
+    return await runSetup({
+      steps: parseStepNames(args.filter((a) => !a.startsWith("-"))),
+      yes: flags.has("--yes") || flags.has("-y"),
+      check: flags.has("--check"),
+      cwd,
+    })
+  } catch (error) {
+    if (!(error instanceof SetupError)) throw error
+    process.stderr.write(`zynk setup: ${error.message}\n`)
+    return ExitCode.usage
+  }
+}
+
 async function main(): Promise<number> {
+  const [first, ...rest] = Bun.argv.slice(2)
+  if (first === "setup" || first === "update") return subcommand(first, rest)
   let parsed
   try {
     parsed = parseArgs({

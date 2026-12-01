@@ -23,7 +23,11 @@ export async function renderApp(
     onSidebarChange?: (sidebar: SidebarConfig) => void
   } = {},
 ) {
-  const config = ConfigSchema.parse(opts.sidebar ? { sidebar: opts.sidebar } : {})
+  // Tests never reach the npm registry or Hermes' release channel.
+  const config = ConfigSchema.parse({
+    updates: { check: false },
+    ...(opts.sidebar ? { sidebar: opts.sidebar } : {}),
+  })
   const setup = await testRender(
     <ThemeProvider theme={resolveTheme("graphite")}>
       <App

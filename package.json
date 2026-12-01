@@ -1,10 +1,52 @@
 {
   "name": "zynk",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
+  "description": "Agentic terminal for Hermes Agent: streaming chat, approvals, Git, workflows, QA and a sidebar of what runs and what changed, with a pack for memory, code retrieval and process skills.",
+  "license": "MIT",
+  "author": "Afonso Burginski",
+  "homepage": "https://github.com/afonsoburginski/zynk#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/afonsoburginski/zynk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/afonsoburginski/zynk/issues"
+  },
+  "keywords": [
+    "hermes",
+    "hermes-agent",
+    "agent",
+    "ai",
+    "cli",
+    "tui",
+    "terminal",
+    "opentui",
+    "mcp",
+    "mem0"
+  ],
   "type": "module",
-  "description": "Agentic terminal environment for Hermes Agent, built on OpenTUI.",
-  "bin": { "zynk": "./src/app/main.tsx" },
+  "bin": {
+    "zynk": "./src/app/main.tsx"
+  },
+  "files": [
+    "src",
+    "integrations",
+    "!**/__pycache__",
+    "install.sh",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "os": [
+    "linux",
+    "darwin"
+  ],
+  "engines": {
+    "bun": ">=1.3.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "start": "bun run src/app/main.tsx",
     "dev": "bun --watch run src/app/main.tsx",
@@ -12,7 +54,8 @@
     "test": "bun test",
     "test:integration": "ZYNK_INTEGRATION=1 bun test tests/integration",
     "format:check": "prettier --check 'src/**/*.{ts,tsx}' 'tests/**/*.{ts,tsx}' 'scripts/*.tsx'",
-    "format": "prettier --write 'src/**/*.{ts,tsx}' 'tests/**/*.{ts,tsx}' 'scripts/*.tsx'"
+    "format": "prettier --write 'src/**/*.{ts,tsx}' 'tests/**/*.{ts,tsx}' 'scripts/*.tsx'",
+    "prepublishOnly": "bun run typecheck && bun test"
   },
   "dependencies": {
     "@opentui/core": "0.9.0",

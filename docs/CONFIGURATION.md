@@ -7,37 +7,41 @@
 ```json
 {
   "version": 1,
-  "theme": "midnight",
+  "theme": "graphite",
   "density": "comfortable",
   "layout": "minimal",
   "motion": "full",
   "mark": "braille",
+  "busyInput": "steer",
   "transcript": { "showReasoning": false, "expandToolsByDefault": false },
   "statusBar": { "items": ["model", "context", "cwd", "branch"] },
   "sidebar": {
     "enabled": false,
-    "width": 34,
+    "width": 42,
     "sections": ["activity", "changes", "session", "links"],
     "collapsed": []
-  }
+  },
+  "updates": { "check": true }
 }
 ```
 
-| Key                                 | Values                                                           | Notes                                                                                                            |
-| ----------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `theme`                             | `midnight`, `daylight`, `mono`                                   | Set live with `/theme`                                                                                           |
-| `motion`                            | `full`, `reduced`                                                | `reduced` freezes the welcome mark                                                                               |
-| `mark`                              | `braille`, `glyph`                                               | Braille dots (finer, default) or shaded characters                                                               |
-| `statusBar.items`                   | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session` | Order is preserved                                                                                               |
-| `sidebar.enabled`                   | `true`, `false` (default)                                        | Toggled with Ctrl+B or `/sidebar`; saved on change                                                               |
-| `sidebar.width`                     | integer, 24 to 60 (default 34)                                   | Columns of the right-hand panel                                                                                  |
-| `sidebar.sections`                  | `activity`, `changes`, `session`, `links` (default: all four)    | Order is preserved; a repeated name counts once. The old names `processes`, `files` and `metrics` are still read |
-| `sidebar.collapsed`                 | any of the section names (default none)                          | Sections folded to their header; saved when you press `c` or click the chevron                                   |
-| `density`, `layout`, `transcript.*` | see schema                                                       | Reserved; not applied yet                                                                                        |
+| Key                                 | Values                                                                                               | Notes                                                                                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`                             | `graphite` (default), `paper`, `sage`, `sage-dark`, `void`, `harbor`, `midnight`, `daylight`, `mono` | Set live with `/theme`                                                                                                                                                                    |
+| `motion`                            | `full`, `reduced`                                                                                    | `reduced` freezes the welcome mark                                                                                                                                                        |
+| `mark`                              | `braille`, `glyph`                                                                                   | Braille dots (finer, default) or shaded characters                                                                                                                                        |
+| `statusBar.items`                   | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session`                                     | Order is preserved                                                                                                                                                                        |
+| `sidebar.enabled`                   | `true`, `false` (default)                                                                            | Toggled with Ctrl+B or `/sidebar`; saved on change                                                                                                                                        |
+| `busyInput`                         | `steer` (default), `queue`, `interrupt`                                                              | A message sent while a task runs: `steer` adds it to the task, `queue` runs it after the task, `interrupt` redirects the task right away. `/queue` and `/now` override it for one message |
+| `sidebar.width`                     | integer, 24 to 60 (default 42)                                                                       | Columns of the right-hand panel                                                                                                                                                           |
+| `sidebar.sections`                  | `activity`, `changes`, `session`, `links` (default: all four)                                        | Order is preserved; a repeated name counts once. The old names `processes`, `files` and `metrics` are still read                                                                          |
+| `sidebar.collapsed`                 | any of the section names (default none)                                                              | Sections folded to their header; saved when you press `c` or click the chevron                                                                                                            |
+| `updates.check`                     | `true` (default), `false`                                                                            | Once-a-day check for a newer Zynk and Hermes; see [Updates](#updates)                                                                                                                     |
+| `density`, `layout`, `transcript.*` | see schema                                                                                           | Reserved; not applied yet                                                                                                                                                                 |
 
 ### Sidebar
 
-An optional panel on the right, off by default. It needs room: the transcript keeps at least 60 columns (`MIN_TRANSCRIPT_COLUMNS`), so the sidebar hides itself below `60 + sidebar.width` columns (94 with the default width) and returns when the terminal is wider. The saved setting does not change when it hides.
+An optional panel on the right, off by default. It needs room: the transcript keeps at least 60 columns (`MIN_TRANSCRIPT_COLUMNS`), so the sidebar hides itself below `60 + sidebar.width` columns (102 with the default width) and returns when the terminal is wider. The saved setting does not change when it hides.
 
 It answers three questions, top to bottom: is anything still running, what changed in the repository, and how much of the session is used.
 
@@ -52,13 +56,28 @@ Names read from the runtime, the repository or `ps` are sanitised before they re
 
 Hermes configuration (models, providers, MCP, skills, approvals) stays in Hermes and is not duplicated.
 
+### Updates
+
+Once a day the TUI checks the npm registry (`https://registry.npmjs.org/zynk/latest`) for a newer Zynk and runs `hermes update --check` for Hermes. The answer is cached in `~/.local/state/zynk/update-check.json`, so a restart does not ask again. When either has an update, the TUI shows a notice such as ``Update available: Zynk 0.3.0 and Hermes. Run `zynk update`.``
+
+`zynk update` updates Zynk (`bun add -g zynk@latest`; a git checkout updates with `git pull`), updates Hermes when it has an update, and refreshes the installed [Zynk pack](HERMES_INTEGRATION.md#the-zynk-pack-for-hermes-zynk-setup) (relinks the skills, recopies the service files, restarts the bridge).
+
+Turn the check off in the config file:
+
+```json
+{ "updates": { "check": false } }
+```
+
+With the check off, Zynk makes no network request on its own. `zynk update` still works when you run it.
+
 ## Environment
 
-| Variable                       | Effect                        |
-| ------------------------------ | ----------------------------- |
-| `HERMES_ROOT`, `HERMES_PYTHON` | Override Hermes discovery     |
-| `ZYNK_CONFIG`                  | Config file path              |
-| `ZYNK_INTEGRATION=1`           | Enable live integration tests |
+| Variable                       | Effect                                                        |
+| ------------------------------ | ------------------------------------------------------------- |
+| `HERMES_ROOT`, `HERMES_PYTHON` | Override Hermes discovery                                     |
+| `HERMES_HOME`                  | Hermes home that `zynk setup` writes to (default `~/.hermes`) |
+| `ZYNK_CONFIG`                  | Config file path                                              |
+| `ZYNK_INTEGRATION=1`           | Enable live integration tests                                 |
 
 ## CLI
 
@@ -69,7 +88,13 @@ zynk -p <prompt|->            headless (stdin with -)
   --approvals deny|once          default deny
   --timeout <seconds>            default 600
   --resume <id>  --cwd <dir>
+zynk setup [step...] [--yes] [--check]
+                              install the Zynk pack for Hermes
+zynk update                   update Zynk and Hermes, refresh the pack
+zynk --version | --help
 ```
+
+`zynk setup` steps are `hermes`, `skills`, `memory`, `rag` and `distill`; what each does is in [HERMES_INTEGRATION.md](HERMES_INTEGRATION.md#the-zynk-pack-for-hermes-zynk-setup). `--yes` accepts the recommended steps and `--check` only reports what is installed.
 
 ### JSONL events (headless)
 
