@@ -105,7 +105,8 @@ export async function runQa(
     clearTimeout(timer)
     group.release()
     options.signal?.removeEventListener("abort", onAbort)
-    log.end()
+    // The log is evidence: it is complete on disk before the gate reports a result.
+    await new Promise<void>((resolve) => log.end(resolve))
     result.exitCode = code
     result.durationS = (Date.now() - result.startedAt) / 1000
     result.status = options.signal?.aborted ? "cancelled" : code === 0 ? "passed" : "failed"
