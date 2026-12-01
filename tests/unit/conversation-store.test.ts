@@ -3,6 +3,8 @@ import type { RuntimeEvent, RuntimeEventBody } from "../../src/runtime/contracts
 import {
   conversationReducer,
   initialConversation,
+  ROSTER_GRACE_MS,
+  runningSubagents,
   turnActivity,
   type ConversationState,
 } from "../../src/features/conversation/store"
@@ -97,5 +99,64 @@ describe("conversationReducer", () => {
     expect(queued.phase).toBe("streaming")
     expect(queued.turnStartIndex).toBe(streaming.turnStartIndex)
     expect(queued.items.at(-1)).toMatchObject({ kind: "user", queued: true })
+  })
+})
+
+describe("live subagents", () => {
+  const child = (
+    subagentId: string,
+    extra: Partial<Extract<RuntimeEventBody, { type: "subagent.activity" }>> = {},
+  ) =>
+    ({
+      type: "subagent.activity",
+      subagentId,
+      goal: `goal ${subagentId}`,
+      running: true,
+      ...extra,
+    }) as RuntimeEventBody
+
+  test("a child keeps running after the turn that spawned it completes", () => {
+    const state = run([
+      { type: "turn.start" },
+      child("a"),
+      child("a", { toolName: "read_file" }),
+      { type: "message.complete", text: "dispatched", status: "complete" },
+    ])
+    expect(state.phase).toBe("idle")
+    expect(runningSubagents(state)).toMatchObject([{ id: "a", lastTool: "read_file", toolCalls: 1 }])
+    const done = conversationReducer(state, {
+      type: "runtime",
+      event: ev(child("a", { running: false, status: "completed" })),
+    })
+    expect(runningSubagents(done)).toEqual([])
+    expect(done.subagents.a).toMatchObject({ status: "completed", lastTool: "read_file" })
+  })
+
+  test("the roster closes a child whose completion was lost and adds one joined mid-run", () => {
+    const state = run([child("lost"), child("fresh")])
+    const at = state.subagents.lost!.updatedAt + ROSTER_GRACE_MS + 1
+    // `fresh` was heard from just now: absent from the roster, it is not closed yet.
+    const fresh = {
+      ...state,
+      subagents: { ...state.subagents, fresh: { ...state.subagents.fresh!, updatedAt: at } },
+    }
+    const next = conversationReducer(fresh, {
+      type: "subagents.roster",
+      at,
+      roster: [{ id: "joined", goal: "joined", running: true, status: "running" }],
+    })
+    expect(next.subagents.lost).toMatchObject({ running: false, status: "finished" })
+    expect(next.subagents.fresh!.running).toBe(true)
+    expect(runningSubagents(next).map((s) => s.id)).toEqual(["fresh", "joined"])
+  })
+
+  test("an unchanged roster keeps the same state object", () => {
+    const state = run([child("a")])
+    const next = conversationReducer(state, {
+      type: "subagents.roster",
+      at: state.subagents.a!.updatedAt,
+      roster: [{ id: "a", goal: "goal a", running: true, status: "running" }],
+    })
+    expect(next).toBe(state)
   })
 })

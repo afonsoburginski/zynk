@@ -76,6 +76,12 @@ export const USED_EVENTS = [
   "sessions.changed",
   "btw.complete",
   "background.complete",
+  "subagent.spawn_requested",
+  "subagent.start",
+  "subagent.progress",
+  "subagent.thinking",
+  "subagent.tool",
+  "subagent.complete",
 ] as const
 
 export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as const

@@ -1,6 +1,7 @@
 import type { ConversationState, ToolItem } from "../conversation/store"
 import type { QaRun } from "../qa/runner"
-import { isRunning, summarizePlan, type SubagentNode } from "../workflow/timeline"
+import { runningSubagents } from "../conversation/store"
+import { summarizePlan } from "../workflow/timeline"
 
 /** Context usage at or above this percentage is shown as a warning. */
 export const CONTEXT_WARN_PERCENT = 65
@@ -43,7 +44,7 @@ export interface SessionMetrics {
   /** Prompts the user sent in the visible transcript. */
   turns: number
   tools: { running: number; done: number; unfinished: number }
-  /** Subagents the runtime currently reports as running; undefined until a roster was fetched. */
+  /** Subagents still working, even after the turn ended; undefined when the runtime reports none. */
   subagentsRunning?: number
   plan?: { done: number; total: number }
   /** The plan item the runtime marked in progress, if any. */
@@ -75,8 +76,8 @@ export function countTools(items: ConversationState["items"]): SessionMetrics["t
 }
 
 export interface MetricsInput {
-  /** Roster from the runtime; null or undefined when it has not been fetched or cannot be. */
-  subagents?: SubagentNode[] | null
+  /** The runtime lists its subagents, so zero running is a real zero. */
+  subagentsTracked?: boolean
   qa?: QaRun | null
 }
 
@@ -92,7 +93,10 @@ export function deriveMetrics(state: ConversationState, input: MetricsInput = {}
     costUsd: reported(usage?.costUsd),
     turns: state.items.filter((i) => i.kind === "user").length,
     tools: countTools(state.items),
-    subagentsRunning: input.subagents ? input.subagents.filter((n) => isRunning(n.status)).length : undefined,
+    subagentsRunning:
+      input.subagentsTracked || Object.keys(state.subagents).length > 0
+        ? runningSubagents(state).length
+        : undefined,
     plan: plan && { done: plan.done, total: plan.total },
     planCurrent: state.todos.find((t) => t.status === "in_progress")?.content,
     qa: summarizeQa(input.qa),

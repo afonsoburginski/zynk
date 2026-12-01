@@ -14,7 +14,9 @@ import {
   type PaletteEntry,
 } from "../features/commands/registry"
 import { appendHistory, loadHistory, type PasteLimits } from "../features/composer/history"
-import { conversationReducer, initialConversation } from "../features/conversation/store"
+import { conversationReducer, initialConversation, runningSubagents } from "../features/conversation/store"
+import { summarizeQa } from "../features/sidebar/metrics"
+import { useSubagentRoster } from "./use-subagent-roster"
 import { transcriptToMarkdown } from "../features/conversation/export"
 import type { SidebarConfig, ZynkConfig } from "../infrastructure/configuration/config"
 import type { Logger } from "../infrastructure/logging/logger"
@@ -28,7 +30,7 @@ import type {
   SessionSummary,
 } from "../runtime/contracts/runtime"
 import { Composer } from "./components/Composer"
-import { ActivityLine, StatusBar } from "./components/StatusBar"
+import { ActivityLine, BackgroundWorkLine, StatusBar } from "./components/StatusBar"
 import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
 import { PlanPanel } from "./components/PlanPanel"
@@ -456,6 +458,14 @@ export function App(props: AppProps) {
     }
   }, [runtime])
 
+  const childrenWorking = runningSubagents(state)
+  useSubagentRoster(
+    loadSubagents,
+    state.sessionId,
+    state.phase !== "idle" || childrenWorking.length > 0,
+    (roster, at) => dispatch({ type: "subagents.roster", roster, at }),
+  )
+
   const loadTail = useMemo(() => {
     if (!runtime.tailSubagent) return undefined
     return async (id: string) => {
@@ -670,6 +680,9 @@ export function App(props: AppProps) {
           pendingApproval={activeRequest?.kind === "approval"}
           onStop={() => void interrupt()}
         />
+        {state.phase === "idle" ? (
+          <BackgroundWorkLine subagents={childrenWorking} qa={summarizeQa(qaRun)} />
+        ) : null}
         {activeRequest ? (
           <PermissionDialog
             key={activeRequest.requestId}
@@ -722,7 +735,7 @@ export function App(props: AppProps) {
           processId={runtime.processId?.()}
           sessionStartedAt={sessionStartedAt}
           qaRun={qaRun}
-          loadSubagents={loadSubagents}
+          subagentsTracked={loadSubagents !== undefined}
           onFocusRequest={() => {
             setToolCursor(undefined)
             setSidebarFocused(true)

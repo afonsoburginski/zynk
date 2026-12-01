@@ -140,6 +140,25 @@ export function normalizeHermesEvent(type: string, payload: unknown): RuntimeEve
         text: clean(p.text),
         question: p.question ? clean(p.question) : undefined,
       }
+    case "subagent.spawn_requested":
+    case "subagent.start":
+    case "subagent.progress":
+    case "subagent.thinking":
+    case "subagent.tool":
+    case "subagent.complete": {
+      const goal = clean(p.goal)
+      // Older emitters omit the id; the goal and the task's slot in its batch still tell children apart.
+      const subagentId = clean(p.subagent_id) || `${goal}#${Number(p.task_index) || 0}`
+      const done = type === "subagent.complete"
+      return {
+        type: "subagent.activity",
+        subagentId,
+        goal: goal || subagentId,
+        running: !done,
+        ...(done && p.status ? { status: clean(p.status) } : {}),
+        ...(type === "subagent.tool" && p.tool_name ? { toolName: clean(p.tool_name) } : {}),
+      }
+    }
     default:
       return null
   }

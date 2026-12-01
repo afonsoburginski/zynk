@@ -1,12 +1,11 @@
 import { useKeyboard } from "@opentui/react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import type { AppCommandId } from "../../../features/commands/registry"
-import type { ConversationState } from "../../../features/conversation/store"
+import { runningSubagents, type ConversationState } from "../../../features/conversation/store"
 import { allocateRows, sidebarContentWidth, type SectionRequest } from "../../../features/sidebar/layout"
 import { linksFor, type SidebarLinkId } from "../../../features/sidebar/links"
 import { deriveMetrics } from "../../../features/sidebar/metrics"
 import type { QaRun } from "../../../features/qa/runner"
-import type { SubagentNode } from "../../../features/workflow/timeline"
 import type { SidebarConfig, SidebarSection } from "../../../infrastructure/configuration/config"
 import { useTheme } from "../../theme-context"
 import { FilesSection } from "./FilesSection"
@@ -28,34 +27,6 @@ const DOCK_ROWS = 2
 /** Sections that take rows; the links render as the dock instead. */
 type StackedSection = Exclude<SidebarSection, "links">
 
-/** Subagents are fetched on demand, so they are re-read only while a turn runs. */
-const SUBAGENT_REFRESH_MS = 3000
-
-function useSubagents(load: (() => Promise<SubagentNode[]>) | undefined, enabled: boolean, busy: boolean) {
-  const [agents, setAgents] = useState<SubagentNode[] | null>(null)
-  useEffect(() => {
-    if (!load || !enabled) return
-    let alive = true
-    const refresh = () =>
-      load().then(
-        (next) => alive && setAgents(next),
-        () => alive && setAgents(null),
-      )
-    void refresh()
-    if (!busy) {
-      return () => {
-        alive = false
-      }
-    }
-    const timer = setInterval(refresh, SUBAGENT_REFRESH_MS)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [load, enabled, busy])
-  return agents
-}
-
 export interface SidebarProps {
   state: ConversationState
   config: SidebarConfig
@@ -69,7 +40,8 @@ export interface SidebarProps {
   /** When this Zynk opened the current session, for the session clock. */
   sessionStartedAt: number | undefined
   qaRun: QaRun | null
-  loadSubagents?: () => Promise<SubagentNode[]>
+  /** The runtime lists its subagents, so the agents tile shows a real zero. */
+  subagentsTracked: boolean
   /** The sidebar was clicked: take the keyboard. */
   onFocusRequest: () => void
   /** Enter on a file: put `@<path>` in the composer. */
@@ -91,12 +63,15 @@ export function Sidebar(props: SidebarProps) {
   const links = useMemo(() => linksFor(config.sections), [config.sections])
   const showDock = config.sections.includes("links") && links.length > 0
 
-  const busy = state.phase !== "idle"
-  const agents = useSubagents(props.loadSubagents, config.sections.includes("metrics"), busy)
   const metrics = useMemo(
-    () => deriveMetrics(state, { subagents: agents, qa: props.qaRun }),
-    [state, agents, props.qaRun],
+    () => deriveMetrics(state, { subagentsTracked: props.subagentsTracked, qa: props.qaRun }),
+    [state, props.subagentsTracked, props.qaRun],
   )
+  // Children edit files after the turn that spawned them ended: their tool calls reload the tree too.
+  const children = Object.values(state.subagents)
+  const fileActivity =
+    metrics.tools.done + children.reduce((sum, c) => sum + c.toolCalls + (c.running ? 0 : 1), 0)
+  const working = state.phase !== "idle" || runningSubagents(state).length > 0 || metrics.qa?.active === true
 
   const processes = useProcessTree(props.processId, config.sections.includes("processes"))
   // Header, one row per process (at least the empty-state row), and the selected process's detail
@@ -160,7 +135,8 @@ export function Sidebar(props: SidebarProps) {
     files: (
       <FilesSection
         cwd={props.cwd}
-        refreshKey={metrics.tools.done}
+        refreshKey={fileActivity}
+        working={working}
         rows={rows.get("files") ?? 0}
         width={inner}
         active={focused && activeId === "files"}

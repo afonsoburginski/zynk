@@ -69,6 +69,17 @@ export type RuntimeEventBody =
   | { type: "approval.cancelled" }
   | { type: "sessions.changed" }
   | { type: "side.complete"; kind: "btw" | "background"; taskId: string; text: string; question?: string }
+  | {
+      /** A delegated child changed state. Children may outlive the turn that spawned them. */
+      type: "subagent.activity"
+      subagentId: string
+      goal: string
+      running: boolean
+      /** The child's final status, on completion. */
+      status?: string
+      /** The tool the child just called. */
+      toolName?: string
+    }
 
 export type RuntimeEvent = RuntimeEventBody & EventMeta
 

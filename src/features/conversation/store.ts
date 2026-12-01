@@ -39,6 +39,34 @@ export type TranscriptItem =
 
 export type TurnPhase = "idle" | "submitting" | "streaming"
 
+/** A delegated child as its events and the runtime's roster report it. */
+export interface LiveSubagent {
+  id: string
+  goal: string
+  running: boolean
+  status?: string
+  lastTool?: string
+  /** Tools the child called: the file tree reloads as this grows. */
+  toolCalls: number
+  /** When Zynk last heard about it, from an event or the roster. */
+  updatedAt: number
+}
+
+/** One live child in the runtime's roster. Children missing from a fetched roster have finished. */
+export interface RosterEntry {
+  id: string
+  goal: string
+  running: boolean
+  status: string
+  lastTool?: string
+}
+
+/**
+ * The roster leaves out a child that was just accepted and has not registered yet, so a child heard
+ * from this recently is not closed for being absent.
+ */
+export const ROSTER_GRACE_MS = 5000
+
 export interface ConversationState {
   sessionId?: string
   title?: string
@@ -49,6 +77,8 @@ export interface ConversationState {
   thinking?: string
   reasoning: string
   todos: TodoItem[]
+  /** Delegated children by id. A child keeps running after the turn that spawned it ends. */
+  subagents: Record<string, LiveSubagent>
   turnStartedAt?: number
   /** Number of items that existed when the current turn began; used to scope the activity summary. */
   turnStartIndex: number
@@ -60,6 +90,7 @@ export const initialConversation: ConversationState = {
   phase: "idle",
   reasoning: "",
   todos: [],
+  subagents: {},
   turnStartIndex: 0,
 }
 
@@ -77,6 +108,7 @@ export type ConversationAction =
   | { type: "command.output"; command: string; output: string }
   | { type: "notice"; level: "info" | "warn" | "error" | "success"; text: string }
   | { type: "clear" }
+  | { type: "subagents.roster"; roster: RosterEntry[]; at: number }
 
 let counter = 0
 const nextId = (prefix: string) => `${prefix}-${++counter}`
@@ -268,6 +300,19 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
           },
         ],
       }
+    case "subagent.activity": {
+      const prev = state.subagents[event.subagentId]
+      const next: LiveSubagent = {
+        id: event.subagentId,
+        goal: event.goal || prev?.goal || event.subagentId,
+        running: event.running,
+        status: event.status ?? (event.running ? "running" : prev?.status),
+        lastTool: event.toolName ?? prev?.lastTool,
+        toolCalls: (prev?.toolCalls ?? 0) + (event.toolName ? 1 : 0),
+        updatedAt: event.at,
+      }
+      return { ...state, subagents: { ...state.subagents, [event.subagentId]: next } }
+    }
     case "status":
     case "approval.cancelled":
     case "sessions.changed":
@@ -319,7 +364,42 @@ export function conversationReducer(state: ConversationState, action: Conversati
       }
     case "clear":
       return { ...state, items: [], turnStartIndex: 0 }
+    case "subagents.roster":
+      return reconcileRoster(state, action.roster, action.at)
   }
+}
+
+/**
+ * Folds a fetched roster into the live children: the roster adds children Zynk joined after they
+ * started (a resumed session) and closes the ones whose completion event never arrived.
+ */
+function reconcileRoster(state: ConversationState, roster: RosterEntry[], at: number): ConversationState {
+  const listed = new Map(roster.map((r) => [r.id, r]))
+  let changed = false
+  const subagents: Record<string, LiveSubagent> = {}
+  for (const child of Object.values(state.subagents)) {
+    const entry = listed.get(child.id)
+    const closed = !entry && child.running && at - child.updatedAt > ROSTER_GRACE_MS
+    const next: LiveSubagent = entry
+      ? { ...child, running: entry.running, status: entry.status, lastTool: entry.lastTool ?? child.lastTool }
+      : closed
+        ? { ...child, running: false, status: child.status === "running" ? "finished" : child.status }
+        : child
+    if (next.running !== child.running || next.status !== child.status || next.lastTool !== child.lastTool)
+      changed = true
+    subagents[child.id] = next
+  }
+  for (const entry of roster) {
+    if (subagents[entry.id]) continue
+    changed = true
+    subagents[entry.id] = { ...entry, toolCalls: 0, updatedAt: at }
+  }
+  return changed ? { ...state, subagents } : state
+}
+
+/** Children still working, in the order Zynk first heard of them. */
+export function runningSubagents(state: ConversationState): LiveSubagent[] {
+  return Object.values(state.subagents).filter((s) => s.running)
 }
 
 export interface TurnActivity {

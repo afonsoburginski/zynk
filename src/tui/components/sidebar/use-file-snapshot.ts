@@ -8,11 +8,19 @@ import { loadFileSnapshot, type FileSnapshot } from "../../../features/sidebar/f
 const REFRESH_DEBOUNCE_MS = 750
 
 /**
+ * Shell commands, background processes and the user's editor change files without a tool event, so
+ * the tree is also re-read on a timer: often while something works, rarely when idle (a large
+ * repository's listing costs a few hundred milliseconds).
+ */
+const POLL_WORKING_MS = 5000
+const POLL_IDLE_MS = 30_000
+
+/**
  * Loads the session directory's file tree and reloads it when `refreshKey` changes (the number of
  * finished tool calls) or on demand. Loads never overlap: a request made while one runs is
  * remembered and served right after it, so a slow `git status` cannot pile up work.
  */
-export function useFileSnapshot(cwd: string, refreshKey: number) {
+export function useFileSnapshot(cwd: string, refreshKey: number, working = false) {
   const [snapshot, setSnapshot] = useState<FileSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
@@ -61,6 +69,11 @@ export function useFileSnapshot(cwd: string, refreshKey: number) {
     const timer = setTimeout(() => load.current(), REFRESH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [cwd, refreshKey])
+
+  useEffect(() => {
+    const timer = setInterval(() => load.current(), working ? POLL_WORKING_MS : POLL_IDLE_MS)
+    return () => clearInterval(timer)
+  }, [working])
 
   return { snapshot, error, reload: () => load.current() }
 }

@@ -3,9 +3,9 @@ import { useEffect, useState } from "react"
 import { Shimmer, Spinner, formatTokens, truncate } from "../../design-system/components/primitives"
 import { describeTool } from "../../features/conversation/tool-labels"
 import { glyphs } from "../../design-system/tokens"
-import type { ConversationState } from "../../features/conversation/store"
+import type { ConversationState, LiveSubagent } from "../../features/conversation/store"
 import { turnActivity } from "../../features/conversation/store"
-import { contextTone } from "../../features/sidebar/metrics"
+import { contextTone, type QaSummary } from "../../features/sidebar/metrics"
 import type { ZynkConfig } from "../../infrastructure/configuration/config"
 import { useTheme } from "../theme-context"
 
@@ -86,6 +86,31 @@ export function ActivityLine({
       <text fg={theme.subtle}>{right}</text>
       <text fg={theme.muted} onMouseDown={() => onStop?.()}>
         {"  [esc stop]"}
+      </text>
+    </box>
+  )
+}
+
+/**
+ * Work that outlives the turn: delegated children still running and a QA run in progress. Shown
+ * while no turn runs, so an idle composer never hides that something is still working.
+ */
+export function BackgroundWorkLine({ subagents, qa }: { subagents: LiveSubagent[]; qa?: QaSummary }) {
+  const { theme } = useTheme()
+  const parts: string[] = []
+  const latest = subagents[subagents.length - 1]
+  if (latest) {
+    const count = subagents.length === 1 ? "1 subagent working" : `${subagents.length} subagents working`
+    parts.push([count, latest.goal, latest.lastTool].filter(Boolean).join(" · "))
+  }
+  if (qa?.active) parts.push(`QA running ${qa.passed + qa.failed}/${qa.ran}`)
+  if (parts.length === 0) return null
+  return (
+    <box flexDirection="row" paddingLeft={2} paddingRight={2} height={1} flexShrink={0}>
+      <text flexGrow={1} wrapMode="none">
+        <Spinner color={theme.accent} />
+        <span> </span>
+        <Shimmer text={`${truncate(parts.join("  ·  "), 96)}…`} active base={theme.muted} peak={theme.fg} />
       </text>
     </box>
   )

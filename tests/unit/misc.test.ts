@@ -122,6 +122,38 @@ describe("config", () => {
 })
 
 describe("normalizeHermesEvent", () => {
+  test("maps subagent frames to one sanitized activity event", () => {
+    expect(
+      normalizeHermesEvent("subagent.tool", {
+        goal: "fix \u001b[31mtests",
+        task_count: 1,
+        task_index: 0,
+        subagent_id: "sa-1",
+        tool_name: "terminal",
+      }),
+    ).toEqual({
+      type: "subagent.activity",
+      subagentId: "sa-1",
+      goal: "fix tests",
+      running: true,
+      toolName: "terminal",
+    })
+    expect(
+      normalizeHermesEvent("subagent.complete", {
+        goal: "g",
+        task_count: 2,
+        task_index: 1,
+        status: "completed",
+      }),
+    ).toEqual({
+      type: "subagent.activity",
+      subagentId: "g#1",
+      goal: "g",
+      running: false,
+      status: "completed",
+    })
+  })
+
   test("maps tool events and sanitizes previews", () => {
     expect(
       normalizeHermesEvent("tool.start", { tool_id: "a", name: "terminal", preview: "ls\u001b[31m -A" }),

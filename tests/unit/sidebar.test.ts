@@ -269,14 +269,17 @@ describe("deriveMetrics", () => {
         ],
       },
     ])
-    const agent = (id: string, status: string) => ({ id, depth: 0, goal: id, status })
-    const m = deriveMetrics(state, {
-      subagents: [agent("x", "running"), agent("y", "queued"), agent("z", "completed")],
+    expect(deriveMetrics(state).plan).toEqual({ done: 1, total: 3 })
+    expect(deriveMetrics(state).subagentsRunning).toBeUndefined()
+    expect(deriveMetrics(state, { subagentsTracked: true }).subagentsRunning).toBe(0)
+    const child = (subagentId: string, running: boolean): RuntimeEventBody => ({
+      type: "subagent.activity",
+      subagentId,
+      goal: subagentId,
+      running,
     })
-    expect(m.plan).toEqual({ done: 1, total: 3 })
-    expect(m.subagentsRunning).toBe(2)
-    expect(deriveMetrics(state, { subagents: [] }).subagentsRunning).toBe(0)
-    expect(deriveMetrics(state, { subagents: null }).subagentsRunning).toBeUndefined()
+    const busy = session([child("x", true), child("y", true), child("z", true), child("z", false)])
+    expect(deriveMetrics(busy).subagentsRunning).toBe(2)
   })
 
   test("summarises the last QA run without counting skipped gates", () => {

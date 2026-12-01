@@ -49,6 +49,7 @@ const statusColor = (status: FileStatus, theme: Theme): string =>
 export function FilesSection({
   cwd,
   refreshKey,
+  working,
   rows,
   width,
   active,
@@ -58,6 +59,8 @@ export function FilesSection({
   cwd: string
   /** Changes when a tool call finishes, which is when files may have changed. */
   refreshKey: number
+  /** A turn, a subagent or QA is running: the tree is re-read more often. */
+  working: boolean
   rows: number
   width: number
   active: boolean
@@ -66,7 +69,7 @@ export function FilesSection({
   onInsert: (path: string) => void
 }) {
   const { theme } = useTheme()
-  const { snapshot, error, reload } = useFileSnapshot(cwd, refreshKey)
+  const { snapshot, error, reload } = useFileSnapshot(cwd, refreshKey, working)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [cursorPath, setCursorPath] = useState<string | null>(null)
   const seeded = useRef(false)
