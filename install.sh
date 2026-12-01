@@ -5,7 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/afonsoburginski/zynk/main/install.sh | sh
 #
 # Environment:
-#   ZYNK_VERSION      npm version or tag to install (default: latest)
+#   ZYNK_SOURCE       npm or github (default: npm when the package is published there, else github)
+#   ZYNK_VERSION      version to install: an npm version, or a git tag/branch with github (default: latest)
 #   ZYNK_SETUP_ARGS   arguments for `zynk setup` (default: ask on the terminal, or --yes without one)
 #   ZYNK_SKIP_SETUP   set to 1 to install only the CLI
 set -eu
@@ -33,8 +34,27 @@ if ! command -v bun >/dev/null 2>&1; then
   command -v bun >/dev/null 2>&1 || fail "Bun did not install; see https://bun.sh"
 fi
 
-say "Installing Zynk ${ZYNK_VERSION:-latest}"
-bun add -g "zynk@${ZYNK_VERSION:-latest}"
+REPO="afonsoburginski/zynk"
+SOURCE="${ZYNK_SOURCE:-}"
+if [ -z "$SOURCE" ]; then
+  # npm when the package is there; otherwise straight from the GitHub repository.
+  if curl -fsS -o /dev/null "https://registry.npmjs.org/zynk/${ZYNK_VERSION:-latest}" 2>/dev/null; then
+    SOURCE=npm
+  else
+    SOURCE=github
+  fi
+fi
+case "$SOURCE" in
+  npm)
+    say "Installing Zynk ${ZYNK_VERSION:-latest} from npm"
+    bun add -g "zynk@${ZYNK_VERSION:-latest}"
+    ;;
+  github)
+    say "Installing Zynk ${ZYNK_VERSION:-from the main branch} from github.com/$REPO"
+    bun add -g --force "github:$REPO${ZYNK_VERSION:+#$ZYNK_VERSION}"
+    ;;
+  *) fail "ZYNK_SOURCE must be npm or github" ;;
+esac
 
 if [ "${ZYNK_SKIP_SETUP:-0}" != 1 ]; then
   if [ -n "${ZYNK_SETUP_ARGS:-}" ]; then

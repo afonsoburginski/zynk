@@ -5,10 +5,10 @@ import { join } from "node:path"
 import { packSourceDir, type SetupContext } from "../../src/features/setup/context"
 import { updateAvailable } from "../../src/features/setup/hermes-step"
 import { parseStepNames, runSetup } from "../../src/features/setup/run-setup"
-import { installKind } from "../../src/features/setup/run-update"
+import { GITHUB_SPEC, installSource, updateCommand } from "../../src/features/setup/install-source"
 import { SOUL_LINE, skillsStep } from "../../src/features/setup/skills-step"
 import { SetupError, type SetupStep, type StepState } from "../../src/features/setup/step"
-import { checkForUpdates, isNewer } from "../../src/features/setup/update-check"
+import { checkForUpdates, isNewer, versionOfTag } from "../../src/features/setup/update-check"
 
 const dirs: string[] = []
 const temp = () => {
@@ -165,9 +165,33 @@ describe("updates", () => {
     expect(await checkForUpdates("0.2.0", { now: 2000, cacheFile: file })).toBeUndefined()
   })
 
-  test("a git checkout updates with git, an installed package with its manager", () => {
-    expect(installKind(join(import.meta.dir, "..", ".."))).toBe("source")
-    expect(installKind("/home/u/.bun/install/global/node_modules/zynk")).toBe("bun")
-    expect(installKind("/usr/lib/node_modules/zynk")).toBe("npm")
+  test("each install updates from where it came: git, npm, or the GitHub repository", () => {
+    const checkout = installSource(join(import.meta.dir, "..", ".."))
+    expect(checkout.kind).toBe("checkout")
+    expect(updateCommand(checkout)).toBeUndefined()
+
+    const globalDir = join(temp(), ".bun", "install", "global")
+    const root = join(globalDir, "node_modules", "zynk")
+    const manifest = (spec: string) =>
+      writeFileSync(join(globalDir, "package.json"), JSON.stringify({ dependencies: { zynk: spec } }))
+    Bun.spawnSync(["mkdir", "-p", root])
+    manifest("^0.2.0")
+    expect(installSource(root)).toEqual({ kind: "bun", origin: "npm" })
+    expect(updateCommand(installSource(root))).toEqual(["bun", "add", "-g", "zynk@latest"])
+    manifest(GITHUB_SPEC)
+    expect(installSource(root)).toEqual({ kind: "bun", origin: "github" })
+    expect(updateCommand(installSource(root))).toEqual(["bun", "add", "-g", "--force", GITHUB_SPEC])
+
+    expect(updateCommand(installSource("/usr/lib/node_modules/zynk"))).toEqual([
+      "npm",
+      "install",
+      "-g",
+      "zynk@latest",
+    ])
+  })
+
+  test("a GitHub release tag reads as a version", () => {
+    expect(versionOfTag("v0.3.0")).toBe("0.3.0")
+    expect(versionOfTag("0.3.0")).toBe("0.3.0")
   })
 })

@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { stateDir } from "../../infrastructure/configuration/paths"
 import { updateAvailable } from "./hermes-step"
-import { PACKAGE_NAME } from "./run-update"
+import { GITHUB_REPO, PACKAGE_NAME } from "./install-source"
 
 /** Checked at most once a day; the answer is cached in Zynk's state folder. */
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 const REGISTRY_TIMEOUT_MS = 5000
 const HERMES_TIMEOUT_MS = 45_000
 const REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`
+const RELEASES_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`
 
 interface CachedCheck {
   checkedAt: number
@@ -31,15 +32,26 @@ export function isNewer(candidate: string, current: string): boolean {
   return false
 }
 
-async function latestZynk(): Promise<string | undefined> {
+async function fetchJson(url: string): Promise<Record<string, unknown> | undefined> {
   try {
-    const response = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) })
-    if (!response.ok) return undefined
-    const body = (await response.json()) as { version?: unknown }
-    return typeof body.version === "string" ? body.version : undefined
+    const response = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) })
+    return response.ok ? ((await response.json()) as Record<string, unknown>) : undefined
   } catch {
     return undefined
   }
+}
+
+/** A release tag as a version: `v0.3.0` is `0.3.0`. */
+export const versionOfTag = (tag: string) => tag.replace(/^v/, "")
+
+/** The newest release on npm or on GitHub, whichever is newer; Zynk installs from both. */
+async function latestZynk(): Promise<string | undefined> {
+  const [npm, github] = await Promise.all([fetchJson(REGISTRY_URL), fetchJson(RELEASES_URL)])
+  const versions = [
+    typeof npm?.version === "string" ? npm.version : undefined,
+    typeof github?.tag_name === "string" ? versionOfTag(github.tag_name) : undefined,
+  ].filter((v): v is string => !!v)
+  return versions.reduce<string | undefined>((best, v) => (!best || isNewer(v, best) ? v : best), undefined)
 }
 
 async function hermesHasUpdate(): Promise<boolean | undefined> {
