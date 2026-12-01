@@ -61,6 +61,11 @@ export const ConfigSchema = z.object({
   mark: z.enum(["braille", "glyph"]).default("braille"),
   /** A message sent while a task runs: add it to the task (steer), run it after (queue), or redirect. */
   busyInput: z.enum(["steer", "queue", "interrupt"]).default("steer"),
+  /**
+   * `ask` stops for every action Hermes flags as dangerous. `yolo` turns on Hermes' session yolo at
+   * the start of each session: nothing is asked, while the deny rules and the hard floor still apply.
+   */
+  approvals: z.enum(["ask", "yolo"]).default("ask"),
   transcript: z
     .object({
       showReasoning: z.boolean().default(false),

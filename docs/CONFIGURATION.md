@@ -13,6 +13,7 @@
   "motion": "full",
   "mark": "braille",
   "busyInput": "steer",
+  "approvals": "ask",
   "transcript": { "showReasoning": false, "expandToolsByDefault": false },
   "statusBar": { "items": ["model", "context", "cwd", "branch"] },
   "sidebar": {
@@ -33,6 +34,7 @@
 | `statusBar.items`                   | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session`                                     | Order is preserved                                                                                                                                                                        |
 | `sidebar.enabled`                   | `true`, `false` (default)                                                                            | Toggled with Ctrl+B or `/sidebar`; saved on change                                                                                                                                        |
 | `busyInput`                         | `steer` (default), `queue`, `interrupt`                                                              | A message sent while a task runs: `steer` adds it to the task, `queue` runs it after the task, `interrupt` redirects the task right away. `/queue` and `/now` override it for one message |
+| `approvals`                         | `ask` (default), `yolo`                                                                              | `yolo` turns on Hermes' session yolo when a session starts, so the TUI stops asking. Hermes' deny rules and hard floor still apply |
 | `sidebar.width`                     | integer, 24 to 60 (default 42)                                                                       | Columns of the right-hand panel                                                                                                                                                           |
 | `sidebar.sections`                  | `activity`, `changes`, `session`, `links` (default: all four)                                        | Order is preserved; a repeated name counts once. The old names `processes`, `files` and `metrics` are still read                                                                          |
 | `sidebar.collapsed`                 | any of the section names (default none)                                                              | Sections folded to their header; saved when you press `c` or click the chevron                                                                                                            |

@@ -27,6 +27,7 @@ function fakeContext(lines: string[] = []): SetupContext {
     env: {},
     platform: "linux",
     hermesHome: join(root, "hermes"),
+    codexHome: join(root, "codex"),
     packSource: packSourceDir(),
     packTarget: join(root, "data", "hermes"),
     cwd: root,

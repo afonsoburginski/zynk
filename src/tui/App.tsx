@@ -174,6 +174,10 @@ export function App(props: AppProps) {
         ? await runtime.resumeSession(id, { cols: width })
         : await runtime.createSession({ cwd: props.cwd, cols: width })
       sessionRef.current = handle.id
+      if (props.config.approvals === "yolo" && !handle.info.yolo) {
+        if (await runtime.enableAutoApprove?.(handle.id)) handle.info = { ...handle.info, yolo: true }
+        else props.logger.write("[approvals] auto-approve is configured but could not be turned on")
+      }
       dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
       setExpanded(new Set())
       runtime
@@ -182,7 +186,7 @@ export function App(props: AppProps) {
         .catch((e) => props.logger.write(`[commands] ${String(e)}`))
       return handle
     },
-    [runtime, props.cwd, width],
+    [runtime, props.cwd, props.config.approvals, width],
   )
 
   useEffect(() => {
@@ -434,6 +438,8 @@ export function App(props: AppProps) {
     },
     adoptSession: (handle) => {
       sessionRef.current = handle.id
+      // The gateway reports the change in a session.info event, which updates the status bar.
+      if (props.config.approvals === "yolo" && !handle.info.yolo) void runtime.enableAutoApprove?.(handle.id)
       dispatch({ type: "session.loaded", sessionId: handle.id, info: handle.info, history: handle.history })
     },
   })

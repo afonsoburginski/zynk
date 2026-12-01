@@ -750,6 +750,21 @@ export class HermesRuntime implements AgentRuntime {
     }
   }
 
+  /** Session yolo through `config.set`: the gateway reports back whether it is on. Deny rules and the hard floor still apply. */
+  async enableAutoApprove(sessionId: string): Promise<boolean> {
+    try {
+      const reply = await this.request<{ value?: string }>("config.set", {
+        key: "yolo",
+        session_id: sessionId,
+        value: "on",
+      })
+      return reply.value === "1"
+    } catch (error) {
+      this.options.log?.(`[approvals] could not enable auto-approve: ${String(error)}`)
+      return false
+    }
+  }
+
   /** Builds a handle from any gateway result shaped like session.create (e.g. session.branch). */
   handleFromResult(raw: unknown): SessionHandle {
     return this.toHandle(SessionCreateResultWire.parse(raw))

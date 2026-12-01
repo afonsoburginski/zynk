@@ -137,6 +137,8 @@ export interface AgentRuntime {
 
   /** Optional: the UI checks each method and hides the feature when a runtime lacks it. Runs a Hermes client command (/model, /reasoning, ...); resolves false when the line is not one. */
   runClientCommand?(sessionId: string, line: string, ui: ClientCommandUi): Promise<boolean>
+  /** Stops the runtime from asking approvals in this session; resolves whether auto-approve is now on. Deny rules still apply. */
+  enableAutoApprove?(sessionId: string): Promise<boolean>
   listSubagents?(sessionId: string): Promise<RuntimeSubagent[]>
   tailSubagent?(sessionId: string, subagentId: string): Promise<SubagentTail>
   interruptSubagent?(sessionId: string, subagentId: string): Promise<void>

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `zynk setup mcp` imports the MCP servers Codex uses (its `config.toml` tables and enabled plugins' `.mcp.json`) into Hermes with `hermes config set`, which keeps the comments in `config.yaml`. It skips servers that need the Codex app, are disabled there or carry a token, and sets `auth: oauth` on remote servers that answer 401.
+- `approvals` in the Zynk config (`ask` by default, or `yolo`): `yolo` turns on Hermes' session yolo at the start of each session through `config.set`, so the TUI stops asking. Deny rules and the hard floor still apply.
 - `zynk setup` and the update notice see a Hermes on the `main` channel as stale. Its `hermes update --check` reports "Update available: N commits behind origin/main" and quotes the command with apostrophes, which the previous match missed, so setup said "Nothing to do" on an install 31818 commits behind.
 
 ## 0.2.0 - 2026-12-01

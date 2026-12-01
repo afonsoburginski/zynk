@@ -8,6 +8,8 @@ export interface SetupContext {
   platform: NodeJS.Platform
   /** Hermes' home (`$HERMES_HOME`, default `~/.hermes`). */
   hermesHome: string
+  /** Codex's home (`$CODEX_HOME`, default `~/.codex`), where the MCP import reads from. */
+  codexHome: string
   /** The pack shipped inside this Zynk install (`integrations/hermes`). */
   packSource: string
   /** Where setup copies the pack, so services keep working across Zynk upgrades. */
@@ -44,6 +46,10 @@ export function hermesHomeDir(env: Record<string, string | undefined>): string {
   return env.HERMES_HOME || join(homedir(), ".hermes")
 }
 
+export function codexHomeDir(env: Record<string, string | undefined>): string {
+  return env.CODEX_HOME || join(homedir(), ".codex")
+}
+
 /** The context for this machine and process. */
 export function createSetupContext(cwd: string, log: (line: string) => void): SetupContext {
   const env = process.env
@@ -51,6 +57,7 @@ export function createSetupContext(cwd: string, log: (line: string) => void): Se
     env,
     platform: process.platform,
     hermesHome: hermesHomeDir(env),
+    codexHome: codexHomeDir(env),
     packSource: packSourceDir(),
     packTarget: join(dataDir(env), "hermes"),
     cwd,

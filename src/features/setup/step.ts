@@ -22,7 +22,7 @@ export interface SetupStep {
   apply(ctx: SetupContext): Promise<void>
 }
 
-export const STEP_IDS = ["hermes", "skills", "memory", "rag", "distill"] as const
+export const STEP_IDS = ["hermes", "skills", "mcp", "memory", "rag", "distill"] as const
 export type StepId = (typeof STEP_IDS)[number]
 
 /** A step failed in a way the user can fix; the message says how. */
