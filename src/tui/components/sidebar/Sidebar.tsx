@@ -1,34 +1,62 @@
 import { useKeyboard } from "@opentui/react"
-import { useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AppCommandId } from "../../../features/commands/registry"
-import { runningSubagents, type ConversationState } from "../../../features/conversation/store"
+import type { ConversationState } from "../../../features/conversation/store"
+import { deriveActivity, type ActivityItem } from "../../../features/sidebar/activity"
+import { loadChanges, sessionTouchedPaths, type ChangedFile } from "../../../features/sidebar/changes"
 import { allocateRows, sidebarContentWidth, type SectionRequest } from "../../../features/sidebar/layout"
 import { linksFor, type SidebarLinkId } from "../../../features/sidebar/links"
 import { deriveMetrics } from "../../../features/sidebar/metrics"
 import type { QaRun } from "../../../features/qa/runner"
 import type { SidebarConfig, SidebarSection } from "../../../infrastructure/configuration/config"
 import { useTheme } from "../../theme-context"
+import { ActivitySection, activityRowCount } from "./ActivitySection"
+import { ChangesSection, changesRowCount } from "./ChangesSection"
 import { FilesSection } from "./FilesSection"
 import { LinksDock } from "./LinksSection"
-import { MetricsSection, metricsRowCount } from "./MetricsSection"
 import { ProcessesSection } from "./ProcessesSection"
+import { SessionSection, sessionRowCount } from "./SessionSection"
+import { usePolledLoad } from "./use-polled-load"
 import { useProcessTree } from "./use-process-tree"
 
-/** Rows each section needs to be readable, and the rows it would like (header included). */
-const METRICS_MIN_ROWS = 4
-const FILES_MIN_ROWS = 6
-const PROCESSES_MIN_ROWS = 3
-const PROCESSES_PREFERRED_ROWS = 8
+/** Rows each section needs to be readable (header included). */
+const ACTIVITY_MIN_ROWS = 2
+const ACTIVITY_MAX_ROWS = 12
+const CHANGES_MIN_ROWS = 4
+const SESSION_MIN_ROWS = 3
+const PROCESSES_PREFERRED_ROWS = 10
 
-/** The hint row at the bottom of the sidebar, and the dock of view chips above it (with a gap). */
+/**
+ * Hint rows at the bottom: one when the sidebar is not focused, two when it is (the focused section's
+ * own keys, then the keys every section shares). The dock of view chips sits above them, with a gap.
+ */
 const HINT_ROWS = 1
+const FOCUSED_HINT_ROWS = 2
 const DOCK_ROWS = 2
 
 /** A folded section keeps only its header row. */
 const COLLAPSED_ROWS = 1
 
+/** Elapsed times move every second while something runs; the "last activity" line, every half minute. */
+const TICK_BUSY_MS = 1000
+const TICK_IDLE_MS = 30_000
+
 /** Sections that take rows; the links render as the dock instead. */
 type StackedSection = Exclude<SidebarSection, "links">
+
+/** Each of the first two sections has a second view: the OS process tree and the full file tree. */
+type ActivityMode = "work" | "system"
+type ChangesMode = "changes" | "tree"
+
+function useTicker(intervalMs: number): number {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(id)
+  }, [intervalMs])
+  return now
+}
 
 export interface SidebarProps {
   state: ConversationState
@@ -38,17 +66,25 @@ export interface SidebarProps {
   /** The sidebar owns the keyboard; the composer does not. */
   focused: boolean
   cwd: string
-  /** The runtime's local process id, for the process tree. */
+  /** The runtime's local process id, for the OS process tree. */
   processId: number | undefined
   /** When this Zynk opened the current session, for the session clock. */
   sessionStartedAt: number | undefined
   qaRun: QaRun | null
-  /** The runtime lists its subagents, so the agents tile shows a real zero. */
+  /** An approval or clarify is waiting on the user. */
+  approvalPending: boolean
+  /** The runtime lists its subagents, so zero running is a real zero. */
   subagentsTracked: boolean
   /** The sidebar was clicked: take the keyboard. */
   onFocusRequest: () => void
-  /** Enter on a file: put `@<path>` in the composer. */
+  /** Put `@<path>` in the composer; `path` is relative to the session directory. */
   onInsertPath: (path: string) => void
+  /** Open the diff of a changed file in the Git view. */
+  onOpenDiff: (file: ChangedFile) => void
+  /** Stop a running item: the turn, a subagent, a background process or QA. */
+  onStop: (item: ActivityItem) => void
+  /** The output to show under an opened activity item. */
+  detailFor: (item: ActivityItem) => Promise<string | undefined>
   /** Open one of the existing views. */
   onOpen: (command: AppCommandId) => void
   /** Persist a change to the sidebar configuration (folded sections). */
@@ -56,33 +92,52 @@ export interface SidebarProps {
 }
 
 /**
- * The optional right-hand panel: session metrics, a git-aware file tree, the gateway's process
- * tree and shortcuts to the existing views. Every figure comes from the runtime, from `git`/`ps`
- * or from Zynk's own measurements; what is not known shows as absent.
+ * The optional right-hand panel. It answers, top to bottom: is anything still running, what changed
+ * in the repository, and how much of the session is used. Every figure comes from the runtime, from
+ * `git`/`ps` or from Zynk's own measurements; what is not known shows as absent.
  */
 export function Sidebar(props: SidebarProps) {
   const { theme } = useTheme()
   const { config, state, focused } = props
   const stacked = config.sections.filter((id): id is StackedSection => id !== "links")
   const [current, setCurrent] = useState<SidebarSection>(stacked[0] ?? config.sections[0]!)
+  const [activityMode, setActivityMode] = useState<ActivityMode>("work")
+  const [changesMode, setChangesMode] = useState<ChangesMode>("changes")
+  const [detailOpen, setDetailOpen] = useState(false)
   const links = useMemo(() => linksFor(config.sections), [config.sections])
   const showDock = config.sections.includes("links") && links.length > 0
+  const shows = (id: StackedSection) => stacked.includes(id) && !config.collapsed.includes(id)
 
   const metrics = useMemo(
     () => deriveMetrics(state, { subagentsTracked: props.subagentsTracked, qa: props.qaRun }),
     [state, props.subagentsTracked, props.qaRun],
   )
-  // Children edit files after the turn that spawned them ended: their tool calls reload the tree too.
+
+  // The clock runs fast only while something runs or a finished mark is still on screen.
+  const [busy, setBusy] = useState(false)
+  const now = useTicker(busy ? TICK_BUSY_MS : TICK_IDLE_MS)
+  const activity = useMemo(
+    () => deriveActivity(state, { now, qa: props.qaRun, approvalPending: props.approvalPending }),
+    [state, now, props.qaRun, props.approvalPending],
+  )
+  const live = activity.items.length > 0
+  useEffect(() => setBusy(live), [live])
+  const working = activity.running > 0
+
+  // Children and write tools change files: their activity reloads the changes, as do finished tools.
   const children = Object.values(state.subagents)
   const fileActivity =
     metrics.tools.done + children.reduce((sum, c) => sum + c.toolCalls + (c.running ? 0 : 1), 0)
-  const working = state.phase !== "idle" || runningSubagents(state).length > 0 || metrics.qa?.active === true
+  const touched = useMemo(() => sessionTouchedPaths(state, props.cwd), [state, props.cwd])
+  const changesShown = shows("changes") && changesMode === "changes"
+  const changes = usePolledLoad(
+    () => (changesShown ? loadChanges(props.cwd, touched) : Promise.resolve(undefined)),
+    `${props.cwd}\0${fileActivity}\0${changesShown}`,
+    working,
+  )
 
-  const processes = useProcessTree(props.processId, config.sections.includes("processes"))
-  // Header, one row per process (at least the empty-state row), and the selected process's detail
-  // row while the list has the keyboard.
-  const processDetail = focused && current === "processes" ? 1 : 0
-  const processRows = 1 + Math.max(1, processes.tree?.count ?? 0) + processDetail
+  const processesShown = shows("activity") && activityMode === "system"
+  const processes = useProcessTree(props.processId, processesShown)
 
   const isCollapsed = (id: StackedSection) => config.collapsed.includes(id)
   const toggleCollapsed = (id: StackedSection) =>
@@ -91,32 +146,50 @@ export function Sidebar(props: SidebarProps) {
       collapsed: isCollapsed(id) ? config.collapsed.filter((c) => c !== id) : [...config.collapsed, id],
     })
 
+  const processDetail = focused && current === "activity" ? 1 : 0
   const requests: SectionRequest[] = stacked.map((id) => {
     if (isCollapsed(id)) return { id, min: COLLAPSED_ROWS, want: COLLAPSED_ROWS }
     switch (id) {
-      case "metrics":
-        return { id, min: METRICS_MIN_ROWS, want: metricsRowCount(metrics) }
-      case "files":
-        return { id, min: FILES_MIN_ROWS, want: Infinity }
-      case "processes":
-        return { id, min: PROCESSES_MIN_ROWS, want: Math.min(PROCESSES_PREFERRED_ROWS, processRows) }
+      case "activity":
+        return activityMode === "system"
+          ? {
+              id,
+              min: ACTIVITY_MIN_ROWS,
+              want: Math.min(
+                PROCESSES_PREFERRED_ROWS,
+                1 + Math.max(1, processes.tree?.count ?? 0) + processDetail,
+              ),
+            }
+          : {
+              id,
+              min: ACTIVITY_MIN_ROWS,
+              want: Math.min(ACTIVITY_MAX_ROWS, activityRowCount(activity, detailOpen)),
+            }
+      case "changes":
+        return { id, min: CHANGES_MIN_ROWS, want: Infinity }
+      case "session":
+        return { id, min: SESSION_MIN_ROWS, want: sessionRowCount(metrics) }
     }
   })
-  const rows = allocateRows(props.height - HINT_ROWS - (showDock ? DOCK_ROWS : 0), requests)
+  const hintRows = focused ? FOCUSED_HINT_ROWS : HINT_ROWS
+  const rows = allocateRows(props.height - hintRows - (showDock ? DOCK_ROWS : 0), requests)
+  // The changes list takes only the rows it fills; what is left stays as space above the dock.
+  if (changesMode === "changes" && changes.data !== undefined && rows.has("changes"))
+    rows.set(
+      "changes",
+      Math.min(rows.get("changes")!, Math.max(CHANGES_MIN_ROWS, changesRowCount(changes.data))),
+    )
   const visible = stacked.filter((id) => rows.has(id))
-  const activeId = visible.includes(current as StackedSection) ? current : visible[0]!
+  const activeId = (visible.includes(current as StackedSection) ? current : visible[0]!) as StackedSection
 
   const select = (id: SidebarSection) => {
     setCurrent(id)
     props.onFocusRequest()
   }
   const step = (delta: number) =>
-    setCurrent(
-      visible[(visible.indexOf(activeId as StackedSection) + delta + visible.length) % visible.length]!,
-    )
+    setCurrent(visible[(visible.indexOf(activeId) + delta + visible.length) % visible.length]!)
 
   const activate = (id: SidebarLinkId) => {
-    if (id === "processes") return setCurrent("processes")
     const link = links.find((l) => l.id === id)
     if (link?.command) props.onOpen(link.command)
   }
@@ -127,76 +200,114 @@ export function Sidebar(props: SidebarProps) {
       step(key.shift || key.name === "backtab" ? -1 : 1)
       return
     }
-    if (key.sequence === "c") return toggleCollapsed(activeId as StackedSection)
+    if (key.sequence === "c") return toggleCollapsed(activeId)
+    if (key.sequence === "p" && activeId === "activity")
+      return setActivityMode((m) => (m === "work" ? "system" : "work"))
+    if (key.sequence === "t" && activeId === "changes")
+      return setChangesMode((m) => (m === "changes" ? "tree" : "changes"))
     const link = links.find((l) => l.key === key.sequence)
     if (link) return activate(link.id)
     const index = Number(key.sequence) - 1
     if (Number.isInteger(index) && visible[index]) setCurrent(visible[index]!)
   })
 
+  const onDetailChange = useCallback((open: boolean) => setDetailOpen(open), [])
   const inner = sidebarContentWidth(props.width)
+  const common = (id: StackedSection) => ({
+    rows: rows.get(id) ?? 0,
+    width: inner,
+    active: focused && activeId === id,
+    onSelect: () => select(id),
+    collapsed: isCollapsed(id),
+    onToggle: () => toggleCollapsed(id),
+  })
   const sections: Record<StackedSection, ReactNode> = {
-    metrics: (
-      <MetricsSection
+    activity:
+      activityMode === "system" ? (
+        <ProcessesSection
+          {...common("activity")}
+          rootPid={props.processId}
+          tree={processes.tree}
+          error={processes.error}
+        />
+      ) : (
+        <ActivitySection
+          {...common("activity")}
+          activity={activity}
+          now={now}
+          onStop={props.onStop}
+          detailFor={props.detailFor}
+          onDetailChange={onDetailChange}
+        />
+      ),
+    changes:
+      changesMode === "tree" ? (
+        <FilesSection
+          {...common("changes")}
+          cwd={props.cwd}
+          refreshKey={fileActivity}
+          working={working}
+          onInsert={props.onInsertPath}
+        />
+      ) : (
+        <ChangesSection
+          {...common("changes")}
+          snapshot={changes.data}
+          error={changes.error}
+          onOpenDiff={props.onOpenDiff}
+          onInsert={(file) => props.onInsertPath(relativeTo(props.cwd, file.absolute))}
+        />
+      ),
+    session: (
+      <SessionSection
+        {...common("session")}
         metrics={metrics}
         sessionStartedAt={props.sessionStartedAt}
-        rows={rows.get("metrics") ?? 0}
-        width={inner}
-        active={focused && activeId === "metrics"}
-        onSelect={() => select("metrics")}
-        collapsed={isCollapsed("metrics")}
-        onToggle={() => toggleCollapsed("metrics")}
-      />
-    ),
-    files: (
-      <FilesSection
-        cwd={props.cwd}
-        refreshKey={fileActivity}
-        working={working}
-        rows={rows.get("files") ?? 0}
-        width={inner}
-        active={focused && activeId === "files"}
-        onSelect={() => select("files")}
-        collapsed={isCollapsed("files")}
-        onToggle={() => toggleCollapsed("files")}
-        onInsert={props.onInsertPath}
-      />
-    ),
-    processes: (
-      <ProcessesSection
-        rootPid={props.processId}
-        tree={processes.tree}
-        error={processes.error}
-        rows={rows.get("processes") ?? 0}
-        width={inner}
-        active={focused && activeId === "processes"}
-        onSelect={() => select("processes")}
-        collapsed={isCollapsed("processes")}
-        onToggle={() => toggleCollapsed("processes")}
+        now={now}
       />
     ),
   }
 
-  const hints: [string, string][] = focused
+  const sectionHints: Record<StackedSection, [string, string][]> = {
+    activity:
+      activityMode === "system"
+        ? [
+            ["↑↓", "move"],
+            ["p", "back to work"],
+          ]
+        : [
+            ["enter", "output"],
+            ["x", "stop"],
+            ["p", "system"],
+          ],
+    changes:
+      changesMode === "tree"
+        ? [
+            ["enter", "@path"],
+            ["t", "changes"],
+          ]
+        : [
+            ["enter", "diff"],
+            ["a", "@path"],
+            ["t", "tree"],
+          ],
+    session: [["1-3", "jump to section"]],
+  }
+  const hintLines: [string, string][][] = focused
     ? [
-        // Arrows come late: they are the hint most often dropped when the row is short.
-        ["tab", "section"],
-        ["c", "fold"],
-        ["enter", "open"],
-        ["↑↓", "move"],
-        ["esc", "back"],
+        sectionHints[activeId],
+        [
+          ["tab", "next"],
+          ["c", "fold"],
+          ["esc", "back"],
+        ],
       ]
     : [
-        ["ctrl+l", "focus"],
-        ["ctrl+b", "hide"],
+        [
+          ["ctrl+l", "focus"],
+          ["ctrl+b", "hide"],
+        ],
       ]
-  let hintWidth = 0
-  const fittingHints = hints.filter(([keys, label]) => {
-    const next = hintWidth + (hintWidth ? 3 : 0) + keys.length + 1 + label.length
-    if (next > inner) return false
-    hintWidth = next
-    return true
-  })
   return (
     <box
       flexDirection="column"
@@ -221,15 +332,34 @@ export function Sidebar(props: SidebarProps) {
           <LinksDock links={links} width={inner} onActivate={activate} />
         </box>
       ) : null}
-      <text wrapMode="none">
-        {fittingHints.map(([keys, label], i) => (
-          <span key={keys}>
-            <span fg={theme.subtle}>{i ? " · " : ""}</span>
-            <span fg={theme.muted}>{keys}</span>
-            <span fg={theme.subtle}>{` ${label}`}</span>
-          </span>
-        ))}
-      </text>
+      {hintLines.map((line, row) => (
+        <text key={row} wrapMode="none">
+          {fitHints(line, inner).map(([keys, label], i) => (
+            <span key={keys}>
+              <span fg={theme.subtle}>{i ? " · " : ""}</span>
+              <span fg={theme.muted}>{keys}</span>
+              <span fg={theme.subtle}>{` ${label}`}</span>
+            </span>
+          ))}
+        </text>
+      ))}
     </box>
   )
+}
+
+/** The hints that fit in `width` columns, in order; one that does not fit is skipped. */
+function fitHints(hints: [string, string][], width: number): [string, string][] {
+  let used = 0
+  return hints.filter(([keys, label]) => {
+    const next = used + (used ? 3 : 0) + keys.length + 1 + label.length
+    if (next > width) return false
+    used = next
+    return true
+  })
+}
+
+/** A path for `@` mentions: relative to the session directory when inside it, absolute otherwise. */
+function relativeTo(cwd: string, absolute: string): string {
+  const base = cwd.endsWith("/") ? cwd : `${cwd}/`
+  return absolute.startsWith(base) ? absolute.slice(base.length) : absolute
 }

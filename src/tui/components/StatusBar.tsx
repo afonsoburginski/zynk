@@ -1,10 +1,10 @@
 import { homedir } from "node:os"
 import { useEffect, useState } from "react"
 import { Shimmer, Spinner, formatTokens, truncate } from "../../design-system/components/primitives"
-import { describeTool } from "../../features/conversation/tool-labels"
 import { glyphs } from "../../design-system/tokens"
 import type { ConversationState, LiveSubagent } from "../../features/conversation/store"
 import { turnActivity } from "../../features/conversation/store"
+import { turnLabel } from "../../features/conversation/turn-label"
 import { contextTone, type QaSummary } from "../../features/sidebar/metrics"
 import type { ZynkConfig } from "../../infrastructure/configuration/config"
 import { useTheme } from "../theme-context"
@@ -46,22 +46,10 @@ export function ActivityLine({
   const elapsed = useElapsed(state.phase === "idle" ? undefined : state.turnStartedAt)
   const turnItems = state.items.slice(state.turnStartIndex)
   const running = turnItems.findLast((i) => i.kind === "tool" && i.state === "running")
-  const last = turnItems[turnItems.length - 1]
-  const responding = last?.kind === "assistant" && last.streaming
   const phaseStart = running && running.kind === "tool" ? running.startedAt : undefined
   const phaseElapsed = useElapsed(state.phase === "idle" ? undefined : phaseStart)
   if (state.phase === "idle") return null
-  const label = pendingApproval
-    ? "Waiting for your approval"
-    : running && running.kind === "tool"
-      ? `${describeTool(running.name).running} ${running.label || running.preview || ""}`.trim()
-      : responding
-        ? "Responding"
-        : state.thinking
-          ? cleanStatus(state.thinking)
-          : state.phase === "submitting"
-            ? "Sending"
-            : "Thinking"
+  const label = turnLabel(state, pendingApproval)
   const tokens = state.usage?.outputTokens
   const right = `${formatTimer(elapsed)}${tokens ? `  ↓ ${formatTokens(tokens)}` : ""}`
   return (
@@ -114,15 +102,6 @@ export function BackgroundWorkLine({ subagents, qa }: { subagents: LiveSubagent[
       </text>
     </box>
   )
-}
-
-/** Hermes thinking statuses carry a kaomoji and an ellipsis ("(◔_◔) reflecting..."); keep the word. */
-function cleanStatus(raw: string): string {
-  const word = raw
-    .replace(/^\(.*?\)\s*/, "")
-    .replace(/[.…]+$/, "")
-    .trim()
-  return word ? word.charAt(0).toUpperCase() + word.slice(1) : "Thinking"
 }
 
 export function StatusBar({

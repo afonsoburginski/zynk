@@ -1,7 +1,7 @@
 import type { SidebarSection } from "../../infrastructure/configuration/config"
 import type { AppCommandId } from "../commands/registry"
 
-export type SidebarLinkId = "workflow" | "git" | "qa" | "processes"
+export type SidebarLinkId = "workflow" | "git" | "qa"
 
 export interface SidebarLink {
   id: SidebarLinkId
@@ -23,14 +23,6 @@ export const SIDEBAR_LINKS: readonly SidebarLink[] = [
   { id: "workflow", label: "Workflow", short: "workflow", key: "w", shortcut: "ctrl+w", command: "workflow" },
   { id: "git", label: "Git and GitHub", short: "git", key: "g", shortcut: "ctrl+g", command: "git" },
   { id: "qa", label: "QA Center", short: "qa", key: "q", shortcut: "/qa", command: "qa" },
-  {
-    id: "processes",
-    label: "Process tree",
-    short: "procs",
-    key: "p",
-    shortcut: "",
-    needsSection: "processes",
-  },
 ]
 
 export function linksFor(sections: readonly SidebarSection[]): SidebarLink[] {

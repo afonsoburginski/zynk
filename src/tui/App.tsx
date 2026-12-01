@@ -14,9 +14,17 @@ import {
   type PaletteEntry,
 } from "../features/commands/registry"
 import { appendHistory, loadHistory, type PasteLimits } from "../features/composer/history"
-import { conversationReducer, initialConversation, runningSubagents } from "../features/conversation/store"
+import {
+  conversationReducer,
+  initialConversation,
+  isProcessRunning,
+  runningSubagents,
+} from "../features/conversation/store"
 import { summarizeQa } from "../features/sidebar/metrics"
-import { useSubagentRoster } from "./use-subagent-roster"
+import { useRuntimeRoster } from "./use-runtime-roster"
+import { isRunning } from "../features/workflow/timeline"
+import type { ActivityItem } from "../features/sidebar/activity"
+import type { ChangedFile } from "../features/sidebar/changes"
 import { transcriptToMarkdown } from "../features/conversation/export"
 import type { SidebarConfig, ZynkConfig } from "../infrastructure/configuration/config"
 import type { Logger } from "../infrastructure/logging/logger"
@@ -26,6 +34,7 @@ import type {
   AgentRuntime,
   BusyMode,
   RuntimeCapabilities,
+  RuntimeBackgroundProcess,
   RuntimeSubagent,
   SessionSummary,
 } from "../runtime/contracts/runtime"
@@ -459,12 +468,74 @@ export function App(props: AppProps) {
   }, [runtime])
 
   const childrenWorking = runningSubagents(state)
-  useSubagentRoster(
+  useRuntimeRoster(
     loadSubagents,
+    (agent: RuntimeSubagent) => ({
+      id: agent.id,
+      goal: agent.goal,
+      running: isRunning(agent.status),
+      status: agent.status,
+      lastTool: agent.lastTool,
+    }),
     state.sessionId,
     state.phase !== "idle" || childrenWorking.length > 0,
     (roster, at) => dispatch({ type: "subagents.roster", roster, at }),
   )
+
+  const loadProcesses = useMemo(() => {
+    if (!runtime.listProcesses) return undefined
+    return async (): Promise<RuntimeBackgroundProcess[]> => {
+      const sid = sessionRef.current
+      if (!sid || !runtime.listProcesses) return []
+      return runtime.listProcesses(sid)
+    }
+  }, [runtime])
+  const processesRunning = Object.values(state.processes).some((p) => p.running)
+  useRuntimeRoster(
+    loadProcesses,
+    (proc: RuntimeBackgroundProcess) => ({
+      id: proc.id,
+      command: proc.command,
+      running: isProcessRunning(proc.status),
+      status: proc.status,
+      uptimeS: proc.uptimeS,
+      outputTail: proc.outputTail,
+    }),
+    state.sessionId,
+    state.phase !== "idle" || processesRunning,
+    (roster, at) => dispatch({ type: "processes.roster", roster, at }),
+  )
+
+  // Stop and inspect what the sidebar's activity lists.
+  const stopActivity = (item: ActivityItem) => {
+    const sid = sessionRef.current
+    const fail = (e: unknown) => notice("error", `Could not stop ${item.title}: ${String(e)}`)
+    switch (item.kind) {
+      case "turn":
+        return void interrupt()
+      case "qa":
+        return qaAbort.current?.abort()
+      case "subagent":
+        if (sid && item.targetId) runtime.interruptSubagent?.(sid, item.targetId).catch(fail)
+        return
+      case "process":
+        if (sid && item.targetId) runtime.killProcess?.(sid, item.targetId).catch(fail)
+        return
+    }
+  }
+  const activityDetail = async (item: ActivityItem): Promise<string | undefined> => {
+    const sid = sessionRef.current
+    if (item.kind === "process" && item.targetId) return state.processes[item.targetId]?.outputTail
+    if (item.kind === "subagent" && item.targetId && sid && runtime.tailSubagent)
+      return (await runtime.tailSubagent(sid, item.targetId)).text
+    return undefined
+  }
+  const [gitFocus, setGitFocus] = useState<string | undefined>(undefined)
+  const openDiff = (file: ChangedFile) => {
+    setGitFocus(file.path)
+    setSidebarFocused(false)
+    setOverlay("git")
+  }
 
   const loadTail = useMemo(() => {
     if (!runtime.tailSubagent) return undefined
@@ -735,7 +806,11 @@ export function App(props: AppProps) {
           processId={runtime.processId?.()}
           sessionStartedAt={sessionStartedAt}
           qaRun={qaRun}
+          approvalPending={activeRequest !== undefined}
           subagentsTracked={loadSubagents !== undefined}
+          onOpenDiff={openDiff}
+          onStop={stopActivity}
+          detailFor={activityDetail}
           onFocusRequest={() => {
             setToolCursor(undefined)
             setSidebarFocused(true)
@@ -816,6 +891,7 @@ export function App(props: AppProps) {
       {overlay === "git" ? (
         <GitView
           cwd={props.cwd}
+          initialPath={gitFocus}
           width={width}
           height={height}
           notice={notice}
@@ -823,7 +899,10 @@ export function App(props: AppProps) {
             setOverlay(null)
             void submit(prompt)
           }}
-          onClose={() => setOverlay(null)}
+          onClose={() => {
+            setOverlay(null)
+            setGitFocus(undefined)
+          }}
         />
       ) : null}
       {overlay === "workflow" ? (

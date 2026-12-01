@@ -98,20 +98,33 @@ describe("sidebar config", () => {
     expect(ConfigSchema.parse({}).sidebar).toEqual({
       enabled: false,
       width: 42,
-      sections: ["metrics", "files", "processes", "links"],
+      sections: ["activity", "changes", "session", "links"],
       collapsed: [],
     })
   })
 
+  test("reads the section names saved before the redesign", () => {
+    const parsed = ConfigSchema.parse({
+      sidebar: { sections: ["metrics", "files", "processes", "links"], collapsed: ["files"] },
+    })
+    expect(parsed.sidebar.sections).toEqual(["session", "changes", "activity", "links"])
+    expect(parsed.sidebar.collapsed).toEqual(["changes"])
+  })
+
   test("remembers folded sections once each", () => {
-    const parsed = ConfigSchema.parse({ sidebar: { collapsed: ["files", "files", "processes"] } })
-    expect(parsed.sidebar.collapsed).toEqual(["files", "processes"])
+    const parsed = ConfigSchema.parse({ sidebar: { collapsed: ["changes", "changes", "activity"] } })
+    expect(parsed.sidebar.collapsed).toEqual(["changes", "activity"])
     expect(() => ConfigSchema.parse({ sidebar: { collapsed: ["tree"] } })).toThrow()
   })
 
   test("a partial block keeps the other defaults and the section order the user wrote", () => {
-    const parsed = ConfigSchema.parse({ sidebar: { enabled: true, sections: ["links", "files", "links"] } })
-    expect(parsed.sidebar).toEqual({ enabled: true, width: 42, sections: ["links", "files"], collapsed: [] })
+    const parsed = ConfigSchema.parse({ sidebar: { enabled: true, sections: ["links", "changes", "links"] } })
+    expect(parsed.sidebar).toEqual({
+      enabled: true,
+      width: 42,
+      sections: ["links", "changes"],
+      collapsed: [],
+    })
   })
 
   test("rejects an out-of-range width, an unknown section and an empty list", () => {
@@ -150,31 +163,31 @@ describe("sidebar layout", () => {
 
   test("fixed sections take their wanted rows first and the file tree takes the rest", () => {
     const rows = allocateRows(40, [
-      request("metrics", 3, 10),
-      request("files", 6, Infinity),
-      request("processes", 3, 7),
+      request("session", 3, 10),
+      request("changes", 6, Infinity),
+      request("activity", 3, 7),
       request("links", 5, 5),
     ])
-    expect(rows.get("metrics")).toBe(10)
-    expect(rows.get("processes")).toBe(7)
+    expect(rows.get("session")).toBe(10)
+    expect(rows.get("activity")).toBe(7)
     expect(rows.get("links")).toBe(5)
     // 40 rows minus 22 for the three fixed sections minus 3 gaps.
-    expect(rows.get("files")).toBe(15)
+    expect(rows.get("changes")).toBe(15)
   })
 
   test("sections that cannot fit even at their minimum are dropped from the end", () => {
     const rows = allocateRows(15, [
-      request("metrics", 3, 10),
-      request("files", 6, Infinity),
-      request("processes", 3, 7),
+      request("session", 3, 10),
+      request("changes", 6, Infinity),
+      request("activity", 3, 7),
       request("links", 5, 5),
     ])
-    expect([...rows.keys()]).toEqual(["metrics", "files", "processes"])
+    expect([...rows.keys()]).toEqual(["session", "changes", "activity"])
     expect([...rows.values()].reduce((a, b) => a + b, 0) + 2).toBeLessThanOrEqual(15)
   })
 
   test("always keeps the first section even in a tiny terminal", () => {
-    expect([...allocateRows(2, [request("files", 6, Infinity)]).entries()]).toEqual([["files", 6]])
+    expect([...allocateRows(2, [request("changes", 6, Infinity)]).entries()]).toEqual([["changes", 6]])
   })
 
   test("windowStart keeps the cursor in view and clamps at both ends", () => {
@@ -603,14 +616,8 @@ describe("process tree", () => {
 })
 
 describe("sidebar links", () => {
-  test("offers the existing views, and the process tree only when its section is shown", () => {
-    expect(linksFor(["metrics", "processes"]).map((l) => l.id)).toEqual([
-      "workflow",
-      "git",
-      "qa",
-      "processes",
-    ])
-    expect(linksFor(["metrics", "files"]).map((l) => l.id)).toEqual(["workflow", "git", "qa"])
+  test("offers the existing views", () => {
+    expect(linksFor(["activity", "changes"]).map((l) => l.id)).toEqual(["workflow", "git", "qa"])
     expect(linksFor(["links"]).find((l) => l.id === "git")).toMatchObject({
       shortcut: "ctrl+g",
       command: "git",

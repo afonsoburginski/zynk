@@ -32,6 +32,8 @@ export type TranscriptItem =
       status: "complete" | "error" | "interrupted"
       /** Measured by Zynk from submit to completion; not a backend value. */
       durationS?: number
+      /** When the turn ended, for the "finished" mark in the sidebar. */
+      endedAt: number
       toolNames: string[]
       outputTokens?: number
       contextPercent?: number
@@ -48,8 +50,35 @@ export interface LiveSubagent {
   lastTool?: string
   /** Tools the child called: the file tree reloads as this grows. */
   toolCalls: number
+  /** Files the child reported writing when it finished. */
+  filesWritten: string[]
+  /** When Zynk first heard of it. */
+  startedAt: number
   /** When Zynk last heard about it, from an event or the roster. */
   updatedAt: number
+}
+
+/** A process the agent left running in the background, as the runtime lists it. */
+export interface BackgroundProcess {
+  id: string
+  command: string
+  running: boolean
+  status: string
+  uptimeS?: number
+  outputTail?: string
+  /** From the uptime the runtime reported when Zynk first saw it, so elapsed time keeps counting. */
+  startedAt: number
+  /** When Zynk saw it stop. */
+  endedAt?: number
+}
+
+export interface ProcessRosterEntry {
+  id: string
+  command: string
+  running: boolean
+  status: string
+  uptimeS?: number
+  outputTail?: string
 }
 
 /** One live child in the runtime's roster. Children missing from a fetched roster have finished. */
@@ -67,6 +96,8 @@ export interface RosterEntry {
  */
 export const ROSTER_GRACE_MS = 5000
 
+const MS_PER_SECOND = 1000
+
 export interface ConversationState {
   sessionId?: string
   title?: string
@@ -79,6 +110,8 @@ export interface ConversationState {
   todos: TodoItem[]
   /** Delegated children by id. A child keeps running after the turn that spawned it ends. */
   subagents: Record<string, LiveSubagent>
+  /** Background processes the agent started, by runtime id. They outlive turns too. */
+  processes: Record<string, BackgroundProcess>
   turnStartedAt?: number
   /** Number of items that existed when the current turn began; used to scope the activity summary. */
   turnStartIndex: number
@@ -91,6 +124,7 @@ export const initialConversation: ConversationState = {
   reasoning: "",
   todos: [],
   subagents: {},
+  processes: {},
   turnStartIndex: 0,
 }
 
@@ -109,6 +143,7 @@ export type ConversationAction =
   | { type: "notice"; level: "info" | "warn" | "error" | "success"; text: string }
   | { type: "clear" }
   | { type: "subagents.roster"; roster: RosterEntry[]; at: number }
+  | { type: "processes.roster"; roster: ProcessRosterEntry[]; at: number }
 
 let counter = 0
 const nextId = (prefix: string) => `${prefix}-${++counter}`
@@ -211,6 +246,7 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
           status: event.status,
           durationS: state.turnStartedAt ? Math.max(0, (event.at - state.turnStartedAt) / 1000) : undefined,
           toolNames: turnTools,
+          endedAt: event.at,
           outputTokens: event.usage?.outputTokens,
           contextPercent: event.usage?.contextPercent,
         },
@@ -309,9 +345,17 @@ function applyRuntime(state: ConversationState, event: RuntimeEvent): Conversati
         status: event.status ?? (event.running ? "running" : prev?.status),
         lastTool: event.toolName ?? prev?.lastTool,
         toolCalls: (prev?.toolCalls ?? 0) + (event.toolName ? 1 : 0),
+        filesWritten: event.filesWritten ?? prev?.filesWritten ?? [],
+        startedAt: prev?.startedAt ?? event.at,
         updatedAt: event.at,
       }
       return { ...state, subagents: { ...state.subagents, [event.subagentId]: next } }
+    }
+    case "process.closed": {
+      const prev = state.processes[event.processId]
+      if (!prev || !prev.running) return state
+      const next = { ...prev, running: false, status: "exited", endedAt: event.at }
+      return { ...state, processes: { ...state.processes, [event.processId]: next } }
     }
     case "status":
     case "approval.cancelled":
@@ -366,6 +410,8 @@ export function conversationReducer(state: ConversationState, action: Conversati
       return { ...state, items: [], turnStartIndex: 0 }
     case "subagents.roster":
       return reconcileRoster(state, action.roster, action.at)
+    case "processes.roster":
+      return reconcileProcesses(state, action.roster, action.at)
   }
 }
 
@@ -392,10 +438,46 @@ function reconcileRoster(state: ConversationState, roster: RosterEntry[], at: nu
   for (const entry of roster) {
     if (subagents[entry.id]) continue
     changed = true
-    subagents[entry.id] = { ...entry, toolCalls: 0, updatedAt: at }
+    subagents[entry.id] = { ...entry, toolCalls: 0, filesWritten: [], startedAt: at, updatedAt: at }
   }
   return changed ? { ...state, subagents } : state
 }
+
+/**
+ * The runtime lists every process the session owns, so its list replaces Zynk's: a process missing
+ * from it is gone. A process seen stopping keeps the moment it stopped.
+ */
+function reconcileProcesses(
+  state: ConversationState,
+  roster: ProcessRosterEntry[],
+  at: number,
+): ConversationState {
+  const processes: Record<string, BackgroundProcess> = {}
+  let changed = Object.keys(state.processes).length !== roster.length
+  for (const entry of roster) {
+    const prev = state.processes[entry.id]
+    const endedAt = entry.running ? undefined : (prev?.endedAt ?? at)
+    const startedAt = prev?.startedAt ?? at - (entry.uptimeS ?? 0) * MS_PER_SECOND
+    const next: BackgroundProcess = { ...entry, startedAt, endedAt }
+    if (
+      !prev ||
+      prev.running !== next.running ||
+      prev.status !== next.status ||
+      prev.outputTail !== next.outputTail ||
+      prev.uptimeS !== next.uptimeS
+    )
+      changed = true
+    processes[entry.id] = next
+  }
+  // A process that vanished between reads ended then; keep it so its finished mark can show.
+  for (const prev of Object.values(state.processes)) {
+    if (processes[prev.id]) continue
+    processes[prev.id] = prev.running ? { ...prev, running: false, status: "exited", endedAt: at } : prev
+  }
+  return changed ? { ...state, processes } : state
+}
+
+export const isProcessRunning = (status: string): boolean => status === "running"
 
 /** Children still working, in the order Zynk first heard of them. */
 export function runningSubagents(state: ConversationState): LiveSubagent[] {

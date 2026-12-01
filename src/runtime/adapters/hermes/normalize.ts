@@ -157,8 +157,13 @@ export function normalizeHermesEvent(type: string, payload: unknown): RuntimeEve
         running: !done,
         ...(done && p.status ? { status: clean(p.status) } : {}),
         ...(type === "subagent.tool" && p.tool_name ? { toolName: clean(p.tool_name) } : {}),
+        ...(done && Array.isArray(p.files_written)
+          ? { filesWritten: p.files_written.map(clean).filter(Boolean) }
+          : {}),
       }
     }
+    case "terminal.close":
+      return { type: "process.closed", processId: clean(p.process_id) }
     default:
       return null
   }

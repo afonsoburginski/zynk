@@ -79,7 +79,10 @@ export type RuntimeEventBody =
       status?: string
       /** The tool the child just called. */
       toolName?: string
+      /** Files the child wrote, reported on completion. */
+      filesWritten?: string[]
     }
+  | { type: "process.closed"; processId: string }
 
 export type RuntimeEvent = RuntimeEventBody & EventMeta
 

@@ -14,29 +14,39 @@
   "mark": "braille",
   "transcript": { "showReasoning": false, "expandToolsByDefault": false },
   "statusBar": { "items": ["model", "context", "cwd", "branch"] },
-  "sidebar": { "enabled": false, "width": 34, "sections": ["metrics", "files", "processes", "links"] }
+  "sidebar": {
+    "enabled": false,
+    "width": 34,
+    "sections": ["activity", "changes", "session", "links"],
+    "collapsed": []
+  }
 }
 ```
 
-| Key                                 | Values                                                           | Notes                                              |
-| ----------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
-| `theme`                             | `midnight`, `daylight`, `mono`                                   | Set live with `/theme`                             |
-| `motion`                            | `full`, `reduced`                                                | `reduced` freezes the welcome mark                 |
-| `mark`                              | `braille`, `glyph`                                               | Braille dots (finer, default) or shaded characters |
-| `statusBar.items`                   | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session` | Order is preserved                                 |
-| `sidebar.enabled`                   | `true`, `false` (default)                                        | Toggled with Ctrl+B or `/sidebar`; saved on change |
-| `sidebar.width`                     | integer, 24 to 60 (default 34)                                   | Columns of the right-hand panel                    |
-| `sidebar.sections`                  | `metrics`, `files`, `processes`, `links` (default: all four)     | Order is preserved; a repeated name counts once    |
-| `density`, `layout`, `transcript.*` | see schema                                                       | Reserved; not applied yet                          |
+| Key                                 | Values                                                           | Notes                                                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `theme`                             | `midnight`, `daylight`, `mono`                                   | Set live with `/theme`                                                                                           |
+| `motion`                            | `full`, `reduced`                                                | `reduced` freezes the welcome mark                                                                               |
+| `mark`                              | `braille`, `glyph`                                               | Braille dots (finer, default) or shaded characters                                                               |
+| `statusBar.items`                   | `mode`, `model`, `context`, `tokens`, `cwd`, `branch`, `session` | Order is preserved                                                                                               |
+| `sidebar.enabled`                   | `true`, `false` (default)                                        | Toggled with Ctrl+B or `/sidebar`; saved on change                                                               |
+| `sidebar.width`                     | integer, 24 to 60 (default 34)                                   | Columns of the right-hand panel                                                                                  |
+| `sidebar.sections`                  | `activity`, `changes`, `session`, `links` (default: all four)    | Order is preserved; a repeated name counts once. The old names `processes`, `files` and `metrics` are still read |
+| `sidebar.collapsed`                 | any of the section names (default none)                          | Sections folded to their header; saved when you press `c` or click the chevron                                   |
+| `density`, `layout`, `transcript.*` | see schema                                                       | Reserved; not applied yet                                                                                        |
 
 ### Sidebar
 
 An optional panel on the right, off by default. It needs room: the transcript keeps at least 60 columns (`MIN_TRANSCRIPT_COLUMNS`), so the sidebar hides itself below `60 + sidebar.width` columns (94 with the default width) and returns when the terminal is wider. The saved setting does not change when it hides.
 
-- **Metrics**: context usage, tokens in and out, cost, turns, tool calls by state, running subagents, plan progress, session time, last QA run. Every value comes from the runtime (`usage`, `todo.updated`, `subagent.list`), from the transcript or from Zynk's own clock. A value nobody reported shows as `–`, never as zero. Cost is shown only when Hermes reports it. "Failed" tool calls are not shown: Hermes' `tool.complete` has no failure flag, so Zynk reports `unfinished` (the turn ended before the runtime said the tool finished) instead. Turns count the prompts in the visible transcript, so `/clear` resets turns and tool counts.
-- **Files**: the session directory. In a git repository it lists `git ls-files` plus untracked files that are not ignored, marks modified (`M`), added (`A`), deleted (`D`), untracked (`?`) and conflicted (`!`) files, and opens directories that hold changes on first load. Elsewhere it walks the directory breadth-first (depth 6, skipping `node_modules` and `.git`, symlinks listed but not followed). At most 2000 files are kept; changed files are never the ones cut. The tree reloads when a tool call finishes (bursts coalesce into one reload) and on `r`; it never polls.
-- **Processes**: the descendants of the Hermes gateway process, from `ps -eo pid,ppid,etime,pcpu,rss,args` (`etime`, because macOS `ps` has no `etimes`). Shows pid, age, CPU, memory and the command, with credentials in command lines redacted. Refreshed every 3 s only while the sidebar is on screen. Read-only: there is no kill action.
-- **Links**: opens the existing Workflow (`w`), Git and GitHub (`g`) and QA Center (`q`) views, and moves to the process tree (`p`).
+It answers three questions, top to bottom: is anything still running, what changed in the repository, and how much of the session is used.
+
+- **Activity**: everything working for this session, one row each with its elapsed time: an approval waiting on you (first), the turn and what it is doing, delegated subagents (goal and last tool, from `subagent.*` events and `subagent.list`), background processes the agent started (from Hermes `process.list` and `terminal.close`) and a QA run. Finished work stays 10 seconds with `✓`, `✗` or `–`, then leaves; with nothing left the row reads "All done · last activity 2m ago". While anything runs the rosters are re-read every 3 s, so work Zynk joined mid-run appears and work whose end event was lost is closed. Enter shows the item's last output (process output tail, subagent transcript tail); `x` twice stops it (`subagent.interrupt`, `process.kill`, the turn's interrupt, or QA cancel). `p` swaps the list for the OS process tree under the Hermes gateway (`ps -eo pid,ppid,etime,pcpu,rss,args`), which also shows the gateway's own MCP servers; it is read only while shown.
+- **Changes**: the repository's changes against `HEAD`, one row per file: status (`M`, `A`, `D`, `?`, `!`), file name, its folder, and lines added and removed from `git diff --numstat HEAD`. Files this session wrote (write tools that produced a diff, and `files_written` reported by subagents) carry a `•`. Above the list, the branch and how far it is ahead of and behind its upstream. Enter opens the file in the Git view; `a` inserts `@<path>` into the input; `t` swaps the list for the full file tree (all tracked and untracked files, git-aware, at most 2000). The list reloads when a tool call finishes (bursts coalesce), every 5 s while something runs and every 30 s otherwise.
+- **Session**: context gauge, tokens in and out with the cost when Hermes reports one, the plan gauge with the step in progress, and turns, tools and session time. A value nobody reported shows as `–`, never as zero. Turns count the prompts in the visible transcript, so `/clear` resets turns and tool counts.
+- **Links**: opens the existing Workflow (`w`), Git and GitHub (`g`) and QA Center (`q`) views.
+
+Every section folds to its header with `c` or a click on its chevron, keeping the summary in the header (`2 running`, `4 files · +88 −12`).
 
 Names read from the runtime, the repository or `ps` are sanitised before they reach the screen; a file name that carries terminal escapes is left out of the tree.
 

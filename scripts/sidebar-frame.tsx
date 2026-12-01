@@ -1,5 +1,6 @@
 /**
- * Prints the app with the sidebar on, after one scripted turn, for design review without Hermes.
+ * Prints the app with the sidebar on, after one scripted turn that leaves a subagent running, for
+ * design review without Hermes.
  * Usage: bun run scripts/sidebar-frame.tsx [width] [height] [theme]
  */
 import { renderApp } from "../tests/support/harness"
@@ -22,6 +23,21 @@ runtime.script = [
   { type: "tool.start", toolId: "t1", name: "read_file", preview: "src/runtime/adapters/hermes/adapter.ts" },
   { type: "tool.complete", toolId: "t1", name: "read_file", durationS: 0.2 },
   { type: "tool.start", toolId: "t2", name: "terminal", preview: "bun test" },
+  {
+    type: "subagent.activity",
+    subagentId: "sa1",
+    goal: "Review the adapter",
+    running: true,
+    toolName: "read_file",
+  },
+  { type: "subagent.activity", subagentId: "sa2", goal: "Check the docs", running: true },
+  {
+    type: "subagent.activity",
+    subagentId: "sa2",
+    goal: "Check the docs",
+    running: false,
+    status: "completed",
+  },
   { type: "message.delta", text: "Working on it." },
   {
     type: "message.complete",
@@ -31,7 +47,6 @@ runtime.script = [
   },
 ] as typeof runtime.script
 
-const child = Bun.spawn(["sleep", "20"], { stdout: "ignore", stderr: "ignore" })
 const { renderOnce, captureCharFrame, mockInput } = await renderApp(runtime, {
   width,
   height,
@@ -45,8 +60,7 @@ for (let i = 0; i < 60; i++) {
   await Bun.sleep(50)
   await renderOnce()
   frame = captureCharFrame()
-  if (frame.includes("sleep 20") && frame.includes("Working on it")) break
+  if (frame.includes("Working on it") && frame.includes("SESSION")) break
 }
 console.log(frame)
-child.kill()
 process.exit(0)

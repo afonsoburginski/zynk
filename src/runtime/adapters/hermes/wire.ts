@@ -49,6 +49,8 @@ export const CLIENT_COMMAND_METHODS = [
   "subagent.list",
   "subagent.tail",
   "subagent.interrupt",
+  "process.list",
+  "process.kill",
   "spawn_tree.list",
   "spawn_tree.load",
 ] as const
@@ -82,6 +84,7 @@ export const USED_EVENTS = [
   "subagent.thinking",
   "subagent.tool",
   "subagent.complete",
+  "terminal.close",
 ] as const
 
 export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as const
@@ -266,6 +269,22 @@ export const SubagentListWire = z.looseObject({
         tool_count: optNum,
         last_tool: optStr,
         started_at: optNum,
+      }),
+    )
+    .nullish(),
+})
+
+export const ProcessListWire = z.looseObject({
+  processes: z
+    .array(
+      z.looseObject({
+        session_id: z.string(),
+        command: optStr,
+        pid: optNum,
+        uptime_seconds: optNum,
+        status: optStr,
+        output_preview: optStr,
+        output_tail: optStr,
       }),
     )
     .nullish(),

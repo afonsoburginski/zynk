@@ -86,6 +86,18 @@ export interface SubagentTail {
   truncated: boolean
 }
 
+/** A process the agent left running in the background (a dev server, a watcher). */
+export interface RuntimeBackgroundProcess {
+  id: string
+  command: string
+  pid?: number
+  uptimeS?: number
+  /** `running` while it lives; the runtime keeps exited ones listed for a while. */
+  status: string
+  /** The last lines it printed, when the runtime keeps them. */
+  outputTail?: string
+}
+
 export interface SpawnTreeEntry {
   path: string
   label: string
@@ -133,4 +145,7 @@ export interface AgentRuntime {
   /** Agents of a saved tree. A tree is a snapshot, so agents still "running" in it come back as "incomplete". */
   loadSpawnTree?(path: string): Promise<RuntimeSubagent[]>
   pasteLimits?(): Promise<ComposerPasteLimits>
+  /** Background processes the session's agent started. */
+  listProcesses?(sessionId: string): Promise<RuntimeBackgroundProcess[]>
+  killProcess?(sessionId: string, processId: string): Promise<void>
 }

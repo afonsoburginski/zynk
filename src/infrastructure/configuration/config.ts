@@ -6,8 +6,22 @@ import { z } from "zod"
 export const CONFIG_VERSION = 1
 
 /** Sections the sidebar can show; `sidebar.sections` lists the visible ones in display order. */
-export const SIDEBAR_SECTIONS = ["metrics", "files", "processes", "links"] as const
+export const SIDEBAR_SECTIONS = ["activity", "changes", "session", "links"] as const
 export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number]
+
+/** Names the sections had before the redesign; a saved config that uses them keeps working. */
+const RENAMED_SECTIONS: Record<string, SidebarSection> = {
+  processes: "activity",
+  files: "changes",
+  metrics: "session",
+}
+
+const sectionList = z.array(
+  z.preprocess(
+    (name) => (typeof name === "string" ? (RENAMED_SECTIONS[name] ?? name) : name),
+    z.enum(SIDEBAR_SECTIONS),
+  ),
+)
 
 export const SIDEBAR_WIDTH_MIN = 24
 export const SIDEBAR_WIDTH_MAX = 60
@@ -16,17 +30,13 @@ export const SIDEBAR_WIDTH_DEFAULT = 42
 const SidebarSchema = z.object({
   enabled: z.boolean().default(false),
   width: z.number().int().min(SIDEBAR_WIDTH_MIN).max(SIDEBAR_WIDTH_MAX).default(SIDEBAR_WIDTH_DEFAULT),
-  sections: z
-    .array(z.enum(SIDEBAR_SECTIONS))
+  sections: sectionList
     .min(1)
     .default([...SIDEBAR_SECTIONS])
     // A repeated section would mount two copies that fight over the same keys.
     .transform((sections) => [...new Set(sections)]),
   /** Sections folded down to their header row. */
-  collapsed: z
-    .array(z.enum(SIDEBAR_SECTIONS))
-    .default([])
-    .transform((sections) => [...new Set(sections)]),
+  collapsed: sectionList.default([]).transform((sections) => [...new Set(sections)]),
 })
 
 export type SidebarConfig = z.infer<typeof SidebarSchema>

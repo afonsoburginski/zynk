@@ -157,53 +157,53 @@ describe("sidebar", () => {
   afterEach(() => {
     for (const dir of projects.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
+  /** A repository with one commit and one uncommitted file, `notes.md`. */
   const project = () => {
     const dir = mkdtempSync(join(tmpdir(), "zynk-sidebar-ui-"))
     projects.push(dir)
     mkdirSync(join(dir, "src"))
     writeFileSync(join(dir, "src", "app.ts"), "")
     writeFileSync(join(dir, "README.md"), "")
+    const git = (...args: string[]) =>
+      Bun.spawnSync(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
+        {
+          cwd: dir,
+        },
+      )
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    writeFileSync(join(dir, "notes.md"), "draft\n")
     return dir
   }
 
   test("is off by default: no sidebar at any width, and the empty frame is unchanged", async () => {
     const { until } = await setup(new FakeRuntime(), WIDE)
     const frame = await until((f) => f.includes("test-model"))
-    expect(frame).not.toContain("METRICS")
-    expect(frame).not.toContain("PROCESSES")
+    expect(frame).not.toContain("ACTIVITY")
+    expect(frame).not.toContain("CHANGES")
   })
 
-  test("enabled: metrics, file tree, process tree and links render beside the transcript", async () => {
-    const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" })
-    try {
-      const runtime = new FakeRuntime()
-      runtime.pid = process.pid
-      const { until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
-      const frame = await until(
-        (f) => f.includes("README.md") && f.includes("sleep 30") && f.includes("workflow"),
-      )
-      for (const title of ["METRICS", "FILES", "PROCESSES"]) expect(frame).toContain(title)
-      // Nothing was reported yet: absent values are dashes, never zeros.
-      expect(frame).toMatch(/context\s+–/)
-      expect(frame).toMatch(/tokens\s+–/)
-      expect(frame).toMatch(/cost\s+–/)
-      expect(frame).toMatch(/plan\s+–/)
-      expect(frame).toMatch(/qa\s+–/)
-      // Counts Zynk derives itself are real zeros (tiles: turns, tools, agents, session); agents is unknown.
-      expect(frame).toMatch(/turns\s+tools\s+agents\s+session/)
-      expect(frame).toMatch(/\b0\s+0\s+–\s+(\d+s|–)/)
-      expect(frame).toMatch(/src\//)
-      // One row per process: command, then CPU and resident memory columns.
-      expect(frame).toMatch(/sleep 30\s+\d+%\s+\d+(\.\d)?[KMG]/)
-      // The view shortcuts are a dock of key chips.
-      expect(frame).toMatch(/w\s+workflow\s+g\s+git\s+q\s+qa/)
-      for (const line of frame.split("\n")) expect(line.length).toBeLessThanOrEqual(WIDE.width)
-    } finally {
-      child.kill()
-    }
+  test("enabled: activity, changes, session and links render beside the transcript", async () => {
+    const { until } = await setup(new FakeRuntime(), WIDE, { cwd: project(), sidebar: { enabled: true } })
+    const frame = await until((f) => f.includes("notes.md") && f.includes("workflow"))
+    for (const title of ["ACTIVITY", "CHANGES", "SESSION"]) expect(frame).toContain(title)
+    expect(frame).toContain("Nothing has run yet")
+    expect(frame).toMatch(/CHANGES ─+ 1 file/)
+    expect(frame).toMatch(/\?\s+notes\.md/)
+    expect(frame).toMatch(/⎇ (main|master)/)
+    // Nothing was reported yet: absent values are dashes, never zeros.
+    expect(frame).toMatch(/context\s+–/)
+    expect(frame).toMatch(/tokens\s+–/)
+    expect(frame).toMatch(/plan\s+–/)
+    // Counts Zynk derives itself are real zeros.
+    expect(frame).toContain("0 turns · 0 tools")
+    expect(frame).toMatch(/w\s+workflow\s+g\s+git\s+q\s+qa/)
+    for (const line of frame.split("\n")) expect(line.length).toBeLessThanOrEqual(WIDE.width)
   })
 
-  test("metrics follow the runtime: usage, tool states and turns", async () => {
+  test("session figures follow the runtime: usage, tools and turns", async () => {
     const runtime = new FakeRuntime()
     runtime.script = [
       { type: "turn.start" },
@@ -222,11 +222,36 @@ describe("sidebar", () => {
     t.mockInput.pressEnter()
     const frame = await until((f) => /context\s+[━─]+\s+12%/.test(f))
     expect(frame).toMatch(/tokens\s+↑ 1\.2k\s+↓ 340/)
-    // One turn, one finished tool, agents not reported.
-    expect(frame).toMatch(/\b1\s+1\s+–\s/)
-    expect(frame).toMatch(/turns\s+tools\s+agents/)
-    // The runtime never reported a cost, so none is shown.
-    expect(frame).toMatch(/cost\s+–/)
+    expect(frame).toContain("1 turn · 1 tool")
+    // The turn just ended: activity marks it finished before the all-done line takes over.
+    expect(frame).toMatch(/✓ Turn finished/)
+  })
+
+  test("a subagent that outlives its turn stays in activity until it completes", async () => {
+    const runtime = new FakeRuntime()
+    runtime.script = [
+      { type: "turn.start" },
+      {
+        type: "subagent.activity",
+        subagentId: "sa1",
+        goal: "review the adapter",
+        running: true,
+        toolName: "read_file",
+      },
+      { type: "message.complete", text: "dispatched", status: "complete" },
+    ]
+    const { t, until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
+    await t.mockInput.typeText("delegate")
+    t.mockInput.pressEnter()
+    await until((f) => /ACTIVITY ─+ 1 running/.test(f) && f.includes("review the adapter · read_file"))
+    runtime.emit({
+      type: "subagent.activity",
+      subagentId: "sa1",
+      goal: "review the adapter",
+      running: false,
+      status: "completed",
+    })
+    await until((f) => /ACTIVITY ─+ idle/.test(f))
   })
 
   test("ctrl+b shows and hides it and asks to persist each change", async () => {
@@ -236,9 +261,9 @@ describe("sidebar", () => {
       onSidebarChange: (s) => saved.push(s.enabled),
     })
     t.mockInput.pressKey("b", { ctrl: true })
-    await until((f) => f.includes("METRICS") && f.includes("README.md"))
+    await until((f) => f.includes("SESSION") && f.includes("notes.md"))
     t.mockInput.pressKey("b", { ctrl: true })
-    await until((f) => !f.includes("METRICS"))
+    await until((f) => !f.includes("SESSION"))
     expect(saved).toEqual([true, false])
   })
 
@@ -250,10 +275,10 @@ describe("sidebar", () => {
     })
     await t.mockInput.typeText("/sidebar on")
     t.mockInput.pressEnter()
-    await until((f) => f.includes("METRICS"))
+    await until((f) => f.includes("SESSION"))
     await t.mockInput.typeText("/sidebar off")
     t.mockInput.pressEnter()
-    await until((f) => !f.includes("METRICS"))
+    await until((f) => !f.includes("SESSION"))
     expect(saved).toEqual([true, false])
   })
 
@@ -264,27 +289,58 @@ describe("sidebar", () => {
       { sidebar: { enabled: true } },
     )
     const frame = await until((f) => f.includes("test-model"))
-    expect(frame).not.toContain("METRICS")
+    expect(frame).not.toContain("ACTIVITY")
     t.mockInput.pressKey("l", { ctrl: true })
     await until((f) => f.includes("needs 102 columns"))
   })
 
-  test("ctrl+l focuses it, tab picks a section, enter on a file puts @path in the composer, esc returns", async () => {
+  test("ctrl+l focuses it, tab picks changes, a puts @path in the composer, esc returns", async () => {
     const runtime = new FakeRuntime()
     const { t, until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
-    await until((f) => f.includes("README.md"))
+    await until((f) => f.includes("notes.md"))
     t.mockInput.pressKey("l", { ctrl: true })
-    await until((f) => f.includes("tab section"))
+    await until((f) => f.includes("tab next"))
     t.mockInput.pressTab()
-    await until((f) => f.includes("› ▾ FILES"))
-    t.mockInput.pressArrow("down")
-    await until((f) => /▎\s+README\.md/.test(f))
-    t.mockInput.pressEnter()
-    await until((f) => f.includes("@README.md") && f.includes("ctrl+l focus"))
+    await until((f) => f.includes("› ▾ CHANGES") && f.includes("enter diff"))
+    await t.mockInput.typeText("a")
+    await until((f) => f.includes("@notes.md") && f.includes("ctrl+l focus"))
     await t.mockInput.typeText("explain")
     t.mockInput.pressEnter()
     await until(() => runtime.submitted.length === 1)
-    expect(runtime.submitted).toEqual(["@README.md explain"])
+    expect(runtime.submitted).toEqual(["@notes.md explain"])
+  })
+
+  test("enter on a changed file opens the git view", async () => {
+    const { t, until } = await setup(new FakeRuntime(), WIDE, { cwd: project(), sidebar: { enabled: true } })
+    await until((f) => f.includes("notes.md"))
+    t.mockInput.pressKey("l", { ctrl: true })
+    await until((f) => f.includes("tab next"))
+    t.mockInput.pressTab()
+    await until((f) => f.includes("› ▾ CHANGES"))
+    t.mockInput.pressEnter()
+    await until((f) => f.includes("draft"))
+  })
+
+  test("t swaps the changes for the full file tree and p swaps activity for the OS processes", async () => {
+    const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" })
+    try {
+      const runtime = new FakeRuntime()
+      runtime.pid = process.pid
+      const { t, until } = await setup(runtime, WIDE, { cwd: project(), sidebar: { enabled: true } })
+      await until((f) => f.includes("notes.md"))
+      t.mockInput.pressKey("l", { ctrl: true })
+      await until((f) => f.includes("› ▾ ACTIVITY"))
+      await t.mockInput.typeText("p")
+      await until((f) => f.includes("PROCESSES") && /sleep 30\s+\d+%\s+\d+(\.\d)?[KMG]/.test(f))
+      await t.mockInput.typeText("p")
+      await until((f) => f.includes("› ▾ ACTIVITY"))
+      t.mockInput.pressTab()
+      await until((f) => f.includes("› ▾ CHANGES"))
+      await t.mockInput.typeText("t")
+      await until((f) => f.includes("FILES") && f.includes("README.md") && f.includes("src/"))
+    } finally {
+      child.kill()
+    }
   })
 
   test("c folds the focused section to its header and remembers it", async () => {
@@ -294,16 +350,16 @@ describe("sidebar", () => {
       sidebar: { enabled: true },
       onSidebarChange: (s) => saved.push(s.collapsed),
     })
-    await until((f) => f.includes("README.md"))
+    await until((f) => f.includes("notes.md"))
     t.mockInput.pressKey("l", { ctrl: true })
-    await until((f) => f.includes("tab section"))
+    await until((f) => f.includes("tab next"))
     t.mockInput.pressTab()
-    await until((f) => f.includes("› ▾ FILES"))
+    await until((f) => f.includes("› ▾ CHANGES"))
     t.mockInput.pressKey("c")
-    await until((f) => f.includes("› ▸ FILES") && !f.includes("README.md"))
+    await until((f) => f.includes("› ▸ CHANGES") && !f.includes("notes.md"))
     t.mockInput.pressKey("c")
-    await until((f) => f.includes("› ▾ FILES") && f.includes("README.md"))
-    expect(saved).toEqual([["files"], []])
+    await until((f) => f.includes("› ▾ CHANGES") && f.includes("notes.md"))
+    expect(saved).toEqual([["changes"], []])
   })
 
   test("esc leaves the sidebar without interrupting a running turn", async () => {
@@ -314,7 +370,7 @@ describe("sidebar", () => {
     t.mockInput.pressEnter()
     await until((f) => f.includes("esc stop"))
     t.mockInput.pressKey("l", { ctrl: true })
-    await until((f) => f.includes("tab section"))
+    await until((f) => f.includes("tab next"))
     t.mockInput.pressEscape()
     await until((f) => f.includes("ctrl+l focus"))
     await Bun.sleep(30)
@@ -325,12 +381,12 @@ describe("sidebar", () => {
     const { t, until } = await setup(new FakeRuntime(), WIDE, { cwd: project(), sidebar: { enabled: true } })
     await until((f) => f.includes("workflow"))
     t.mockInput.pressKey("l", { ctrl: true })
-    await until((f) => f.includes("tab section"))
+    await until((f) => f.includes("tab next"))
     await t.mockInput.typeText("w")
     await until((f) => f.includes("pgup/pgdn scroll"))
   })
 
-  test("the file tree reloads when a tool call finishes", async () => {
+  test("the changes reload when a tool call finishes", async () => {
     const dir = project()
     const runtime = new FakeRuntime()
     runtime.script = [
@@ -340,11 +396,11 @@ describe("sidebar", () => {
       { type: "message.complete", text: "", status: "complete" },
     ]
     const { t, until } = await setup(runtime, WIDE, { cwd: dir, sidebar: { enabled: true } })
-    const before = await until((f) => f.includes("README.md"))
+    const before = await until((f) => f.includes("notes.md"))
     expect(before).not.toContain("created.txt")
     writeFileSync(join(dir, "created.txt"), "")
     await t.mockInput.typeText("write it")
     t.mockInput.pressEnter()
-    await until((f) => f.includes("created.txt") && /\b1\s+1\s+–\s/.test(f), 6000)
+    await until((f) => f.includes("created.txt") && f.includes("1 turn · 1 tool"), 6000)
   })
 })

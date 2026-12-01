@@ -8,6 +8,7 @@ import type {
   CommandResult,
   ComposerPasteLimits,
   Completion,
+  RuntimeBackgroundProcess,
   RuntimeCapabilities,
   RuntimeSubagent,
   SessionHandle,
@@ -37,6 +38,7 @@ import {
   ConfigFullWire,
   EventEnvelopeWire,
   InterruptResultWire,
+  ProcessListWire,
   PromptSubmitResultWire,
   SecretRequestWire,
   SessionCreateResultWire,
@@ -645,6 +647,25 @@ export class HermesRuntime implements AgentRuntime {
 
   async interruptSubagent(sessionId: string, subagentId: string): Promise<void> {
     await this.request("subagent.interrupt", { session_id: sessionId, subagent_id: subagentId })
+  }
+
+  async listProcesses(sessionId: string): Promise<RuntimeBackgroundProcess[]> {
+    const raw = ProcessListWire.parse(await this.request("process.list", { session_id: sessionId }))
+    return (raw.processes ?? []).map((p) => {
+      const tail = p.output_tail || p.output_preview
+      return {
+        id: sanitizeTerminalText(p.session_id),
+        command: sanitizeTerminalText(p.command || p.session_id),
+        pid: p.pid ?? undefined,
+        uptimeS: p.uptime_seconds ?? undefined,
+        status: sanitizeTerminalText(p.status || "running"),
+        outputTail: tail ? sanitizeTerminalText(tail) : undefined,
+      }
+    })
+  }
+
+  async killProcess(sessionId: string, processId: string): Promise<void> {
+    await this.request("process.kill", { session_id: sessionId, process_id: processId })
   }
 
   async listSpawnTrees(limit: number): Promise<SpawnTreeEntry[]> {

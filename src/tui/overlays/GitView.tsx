@@ -21,6 +21,8 @@ export interface GitViewProps {
   width: number
   height: number
   initialTab?: Tab
+  /** A changed file (repository-relative) to select once the changes load, e.g. from the sidebar. */
+  initialPath?: string
   onClose: () => void
   /** Hands a prompt to the agent (closes the view). */
   onAgent: (prompt: string) => void
@@ -353,6 +355,15 @@ function ChangesTab({
     setScroll(0)
     setStagedView(null)
   }
+  // Select the file the view was opened for, once, as soon as the changes are known.
+  const focused = useRef(false)
+  useEffect(() => {
+    if (focused.current || !props.initialPath || !status.data) return
+    focused.current = true
+    const index = status.data.files.findIndex((f) => f.path === props.initialPath)
+    if (index >= 0) pick(index)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status.data, props.initialPath])
   const refresh = () => {
     status.reload()
     commits.reload()
