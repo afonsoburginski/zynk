@@ -24,6 +24,9 @@ const PROCESSES_PREFERRED_ROWS = 8
 const HINT_ROWS = 1
 const DOCK_ROWS = 2
 
+/** A folded section keeps only its header row. */
+const COLLAPSED_ROWS = 1
+
 /** Sections that take rows; the links render as the dock instead. */
 type StackedSection = Exclude<SidebarSection, "links">
 
@@ -48,6 +51,8 @@ export interface SidebarProps {
   onInsertPath: (path: string) => void
   /** Open one of the existing views. */
   onOpen: (command: AppCommandId) => void
+  /** Persist a change to the sidebar configuration (folded sections). */
+  onConfigChange: (next: SidebarConfig) => void
 }
 
 /**
@@ -79,7 +84,15 @@ export function Sidebar(props: SidebarProps) {
   const processDetail = focused && current === "processes" ? 1 : 0
   const processRows = 1 + Math.max(1, processes.tree?.count ?? 0) + processDetail
 
+  const isCollapsed = (id: StackedSection) => config.collapsed.includes(id)
+  const toggleCollapsed = (id: StackedSection) =>
+    props.onConfigChange({
+      ...config,
+      collapsed: isCollapsed(id) ? config.collapsed.filter((c) => c !== id) : [...config.collapsed, id],
+    })
+
   const requests: SectionRequest[] = stacked.map((id) => {
+    if (isCollapsed(id)) return { id, min: COLLAPSED_ROWS, want: COLLAPSED_ROWS }
     switch (id) {
       case "metrics":
         return { id, min: METRICS_MIN_ROWS, want: metricsRowCount(metrics) }
@@ -114,6 +127,7 @@ export function Sidebar(props: SidebarProps) {
       step(key.shift || key.name === "backtab" ? -1 : 1)
       return
     }
+    if (key.sequence === "c") return toggleCollapsed(activeId as StackedSection)
     const link = links.find((l) => l.key === key.sequence)
     if (link) return activate(link.id)
     const index = Number(key.sequence) - 1
@@ -130,6 +144,8 @@ export function Sidebar(props: SidebarProps) {
         width={inner}
         active={focused && activeId === "metrics"}
         onSelect={() => select("metrics")}
+        collapsed={isCollapsed("metrics")}
+        onToggle={() => toggleCollapsed("metrics")}
       />
     ),
     files: (
@@ -141,6 +157,8 @@ export function Sidebar(props: SidebarProps) {
         width={inner}
         active={focused && activeId === "files"}
         onSelect={() => select("files")}
+        collapsed={isCollapsed("files")}
+        onToggle={() => toggleCollapsed("files")}
         onInsert={props.onInsertPath}
       />
     ),
@@ -153,15 +171,19 @@ export function Sidebar(props: SidebarProps) {
         width={inner}
         active={focused && activeId === "processes"}
         onSelect={() => select("processes")}
+        collapsed={isCollapsed("processes")}
+        onToggle={() => toggleCollapsed("processes")}
       />
     ),
   }
 
   const hints: [string, string][] = focused
     ? [
+        // Arrows come late: they are the hint most often dropped when the row is short.
         ["tab", "section"],
-        ["↑↓", "move"],
+        ["c", "fold"],
         ["enter", "open"],
+        ["↑↓", "move"],
         ["esc", "back"],
       ]
     : [

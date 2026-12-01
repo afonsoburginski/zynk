@@ -54,6 +54,8 @@ export function FilesSection({
   width,
   active,
   onSelect,
+  collapsed,
+  onToggle,
   onInsert,
 }: {
   cwd: string
@@ -65,6 +67,8 @@ export function FilesSection({
   width: number
   active: boolean
   onSelect: () => void
+  collapsed: boolean
+  onToggle: () => void
   /** Enter on a file: put a reference to it in the composer. */
   onInsert: (path: string) => void
 }) {
@@ -109,7 +113,7 @@ export function FilesSection({
   }
 
   useKeyboard((key) => {
-    if (!active || key.ctrl || key.meta) return
+    if (!active || collapsed || key.ctrl || key.meta) return
     if (key.name === "down" || key.sequence === "j") return moveTo(cursor + 1)
     if (key.name === "up" || key.sequence === "k") return moveTo(cursor - 1)
     if (key.sequence === "r") return reload()
@@ -150,6 +154,8 @@ export function FilesSection({
       width={width}
       active={active}
       onSelect={onSelect}
+      collapsed={collapsed}
+      onToggle={onToggle}
     >
       <box
         flexDirection="column"

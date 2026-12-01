@@ -22,6 +22,11 @@ const SidebarSchema = z.object({
     .default([...SIDEBAR_SECTIONS])
     // A repeated section would mount two copies that fight over the same keys.
     .transform((sections) => [...new Set(sections)]),
+  /** Sections folded down to their header row. */
+  collapsed: z
+    .array(z.enum(SIDEBAR_SECTIONS))
+    .default([])
+    .transform((sections) => [...new Set(sections)]),
 })
 
 export type SidebarConfig = z.infer<typeof SidebarSchema>
@@ -55,6 +60,7 @@ export const ConfigSchema = z.object({
     enabled: false,
     width: SIDEBAR_WIDTH_DEFAULT,
     sections: [...SIDEBAR_SECTIONS],
+    collapsed: [],
   }),
 })
 

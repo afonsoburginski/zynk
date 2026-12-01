@@ -741,6 +741,10 @@ export function App(props: AppProps) {
             setSidebarFocused(true)
           }}
           onInsertPath={insertPath}
+          onConfigChange={(next) => {
+            setSidebar(next)
+            props.onSidebarChange(next)
+          }}
           onOpen={openFromSidebar}
         />
       ) : null}

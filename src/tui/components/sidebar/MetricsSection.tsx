@@ -118,6 +118,8 @@ export function MetricsSection({
   width,
   active,
   onSelect,
+  collapsed,
+  onToggle,
 }: {
   metrics: SessionMetrics
   sessionStartedAt: number | undefined
@@ -125,6 +127,8 @@ export function MetricsSection({
   width: number
   active: boolean
   onSelect: () => void
+  collapsed: boolean
+  onToggle: () => void
 }) {
   const { theme } = useTheme()
   const now = useNow()
@@ -305,7 +309,15 @@ export function MetricsSection({
   while (shown.length && shown[shown.length - 1]!.key.endsWith("-gap")) shown.pop()
 
   return (
-    <Section title="Metrics" rows={rows} width={width} active={active} onSelect={onSelect}>
+    <Section
+      title="Metrics"
+      rows={rows}
+      width={width}
+      active={active}
+      onSelect={onSelect}
+      collapsed={collapsed}
+      onToggle={onToggle}
+    >
       {shown.map((line) => (
         <box key={line.key} flexDirection="row" height={1} flexShrink={0} paddingLeft={BODY_INDENT}>
           {line.node}

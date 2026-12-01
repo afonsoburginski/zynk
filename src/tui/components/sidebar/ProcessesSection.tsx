@@ -32,6 +32,8 @@ export function ProcessesSection({
   width,
   active,
   onSelect,
+  collapsed,
+  onToggle,
 }: {
   /** The gateway's pid; undefined when the runtime does not expose one. */
   rootPid: number | undefined
@@ -41,6 +43,8 @@ export function ProcessesSection({
   width: number
   active: boolean
   onSelect: () => void
+  collapsed: boolean
+  onToggle: () => void
 }) {
   const { theme } = useTheme()
   const [cursor, setCursor] = useState(0)
@@ -54,7 +58,7 @@ export function ProcessesSection({
   const move = (delta: number) => setCursor(Math.min(lines.length - 1, Math.max(0, current + delta)))
 
   useKeyboard((key) => {
-    if (!active || key.ctrl || key.meta) return
+    if (!active || collapsed || key.ctrl || key.meta) return
     if (key.name === "down" || key.sequence === "j") move(1)
     else if (key.name === "up" || key.sequence === "k") move(-1)
   })
@@ -72,7 +76,16 @@ export function ProcessesSection({
   const commandWidth = Math.max(1, width - BODY_INDENT - CPU_COLUMNS - RSS_COLUMNS)
 
   return (
-    <Section title="Processes" meta={meta} rows={rows} width={width} active={active} onSelect={onSelect}>
+    <Section
+      title="Processes"
+      meta={meta}
+      rows={rows}
+      width={width}
+      active={active}
+      onSelect={onSelect}
+      collapsed={collapsed}
+      onToggle={onToggle}
+    >
       <box
         flexDirection="column"
         flexShrink={0}

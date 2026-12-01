@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sidebar sections fold: click the `▾`/`▸` chevron in a header, or press `c` on the focused section. A folded section keeps its header and count (`3 changed · 120`) and gives its rows to the others; the choice is saved in `sidebar.collapsed`.
 - Work that outlives the turn stays visible. Hermes runs `delegate_task` children in the background, so the turn ended while they kept working and Zynk stopped looking. Zynk now follows the `subagent.*` events live, keeps re-reading the subagent roster while any child runs (closing one whose completion was lost), and shows a spinner line under the transcript with the running children and a QA run in progress. The sidebar agents tile counts them, and the file tree reloads on their tool calls and on a timer (5 s while something works, 30 s idle).
 - Zynk no longer writes into the repositories it works on: QA evidence moved from `.zynk/evidence/` to `~/.local/state/zynk/evidence/<repo>-<hash>/` (`$XDG_STATE_HOME` honoured). `.zynk/qa.json` is still read when a project provides it.
 - QA and git commands run in their own process group; a timeout or cancel stops the whole tree (`nx` → `jest` workers), not only the direct child. A cancelled QA run reports "QA cancelled", never "all gates passed".

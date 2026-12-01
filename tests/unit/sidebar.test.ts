@@ -99,12 +99,19 @@ describe("sidebar config", () => {
       enabled: false,
       width: 42,
       sections: ["metrics", "files", "processes", "links"],
+      collapsed: [],
     })
+  })
+
+  test("remembers folded sections once each", () => {
+    const parsed = ConfigSchema.parse({ sidebar: { collapsed: ["files", "files", "processes"] } })
+    expect(parsed.sidebar.collapsed).toEqual(["files", "processes"])
+    expect(() => ConfigSchema.parse({ sidebar: { collapsed: ["tree"] } })).toThrow()
   })
 
   test("a partial block keeps the other defaults and the section order the user wrote", () => {
     const parsed = ConfigSchema.parse({ sidebar: { enabled: true, sections: ["links", "files", "links"] } })
-    expect(parsed.sidebar).toEqual({ enabled: true, width: 42, sections: ["links", "files"] })
+    expect(parsed.sidebar).toEqual({ enabled: true, width: 42, sections: ["links", "files"], collapsed: [] })
   })
 
   test("rejects an out-of-range width, an unknown section and an empty list", () => {

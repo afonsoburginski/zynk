@@ -276,7 +276,7 @@ describe("sidebar", () => {
     t.mockInput.pressKey("l", { ctrl: true })
     await until((f) => f.includes("tab section"))
     t.mockInput.pressTab()
-    await until((f) => f.includes("› FILES"))
+    await until((f) => f.includes("› ▾ FILES"))
     t.mockInput.pressArrow("down")
     await until((f) => /▎\s+README\.md/.test(f))
     t.mockInput.pressEnter()
@@ -285,6 +285,25 @@ describe("sidebar", () => {
     t.mockInput.pressEnter()
     await until(() => runtime.submitted.length === 1)
     expect(runtime.submitted).toEqual(["@README.md explain"])
+  })
+
+  test("c folds the focused section to its header and remembers it", async () => {
+    const saved: string[][] = []
+    const { t, until } = await setup(new FakeRuntime(), WIDE, {
+      cwd: project(),
+      sidebar: { enabled: true },
+      onSidebarChange: (s) => saved.push(s.collapsed),
+    })
+    await until((f) => f.includes("README.md"))
+    t.mockInput.pressKey("l", { ctrl: true })
+    await until((f) => f.includes("tab section"))
+    t.mockInput.pressTab()
+    await until((f) => f.includes("› ▾ FILES"))
+    t.mockInput.pressKey("c")
+    await until((f) => f.includes("› ▸ FILES") && !f.includes("README.md"))
+    t.mockInput.pressKey("c")
+    await until((f) => f.includes("› ▾ FILES") && f.includes("README.md"))
+    expect(saved).toEqual([["files"], []])
   })
 
   test("esc leaves the sidebar without interrupting a running turn", async () => {
