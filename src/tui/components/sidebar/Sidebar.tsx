@@ -1,4 +1,5 @@
 import { useKeyboard } from "@opentui/react"
+import { realpathSync } from "node:fs"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { AppCommandId } from "../../../features/commands/registry"
 import type { ConversationState } from "../../../features/conversation/store"
@@ -160,7 +161,10 @@ export function Sidebar(props: SidebarProps) {
   const children = Object.values(state.subagents)
   const fileActivity =
     metrics.tools.done + children.reduce((sum, c) => sum + c.toolCalls + (c.running ? 0 : 1), 0)
-  const touched = useMemo(() => sessionTouchedPaths(state, props.cwd), [state, props.cwd])
+  // git reports real paths; a session directory reached through a symlink (macOS /var is /private/var)
+  // must be compared in the same form.
+  const realCwd = useMemo(() => realPath(props.cwd), [props.cwd])
+  const touched = useMemo(() => sessionTouchedPaths(state, realCwd), [state, realCwd])
   const changesShown = shows("changes") && changesMode === "changes"
   const changes = usePolledLoad(
     () => (changesShown ? loadChanges(props.cwd, touched) : Promise.resolve(undefined)),
@@ -292,7 +296,7 @@ export function Sidebar(props: SidebarProps) {
           snapshot={changes.data}
           error={changes.error}
           onOpenDiff={props.onOpenDiff}
-          onInsert={(file) => props.onInsertPath(relativeTo(props.cwd, file.absolute))}
+          onInsert={(file) => props.onInsertPath(relativeTo(realCwd, file.absolute))}
         />
       ),
     session: (
@@ -409,6 +413,14 @@ function fitHints(hints: [string, string][], width: number): [string, string][] 
     used = next
     return true
   })
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
 }
 
 /** A path for `@` mentions: relative to the session directory when inside it, absolute otherwise. */

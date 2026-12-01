@@ -29,5 +29,5 @@ jobs:
       - name: Installs from the packed tarball
         run: |
           npm pack
-          BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g ./zynk-*.tgz
+          BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g "$PWD"/zynk-*.tgz
           "$RUNNER_TEMP/bun-global/bin/zynk" --version

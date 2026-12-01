@@ -29,7 +29,7 @@ jobs:
       - name: Installs from the packed tarball
         run: |
           npm pack
-          BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g "./zynk-$(node -p "require('./package.json').version").tgz"
+          BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g "$PWD/zynk-$(node -p "require('./package.json').version").tgz"
           "$RUNNER_TEMP/bun-global/bin/zynk" --version
       - run: npm publish --provenance --access public
         env:
