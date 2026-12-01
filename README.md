@@ -42,17 +42,20 @@ curl -fsSL https://raw.githubusercontent.com/afonsoburginski/zynk/main/install.s
 On Linux and macOS, the [script](install.sh):
 
 1. installs [Bun](https://bun.sh) if it is missing,
-2. installs Zynk from npm (`bun add -g zynk`),
+2. installs Zynk from npm, or straight from this repository when npm does not have it (`ZYNK_SOURCE=npm|github` chooses),
 3. runs `zynk setup`, which installs Hermes Agent with its official installer (or updates it) and then offers each part of the pack.
 
 On a terminal, `zynk setup` asks before each step; without one, it takes the recommended ones. `ZYNK_SKIP_SETUP=1` installs only the CLI, `ZYNK_SETUP_ARGS="skills memory"` picks steps, `ZYNK_VERSION` picks a version.
 
-Already have Bun and Hermes?
+Already have Bun and Hermes? Install from either place:
 
 ```bash
-bun add -g zynk        # or try it once: bunx zynk
-zynk setup             # whenever you want the pack
+bun add -g zynk                              # npm (or try it once: bunx zynk)
+bun add -g github:afonsoburginski/zynk       # GitHub, the main branch
+zynk setup                                   # whenever you want the pack
 ```
+
+`zynk update` follows the source you installed from, and the update notice checks both npm and GitHub releases.
 
 ## Quick start
 

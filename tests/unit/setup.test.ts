@@ -170,7 +170,7 @@ describe("updates", () => {
     expect(checkout.kind).toBe("checkout")
     expect(updateCommand(checkout)).toBeUndefined()
 
-    const globalDir = join(temp(), ".bun", "install", "global")
+    const globalDir = join(temp(), "custom-bun", "install", "global")
     const root = join(globalDir, "node_modules", "zynk")
     const manifest = (spec: string) =>
       writeFileSync(join(globalDir, "package.json"), JSON.stringify({ dependencies: { zynk: spec } }))
@@ -179,8 +179,13 @@ describe("updates", () => {
     expect(installSource(root)).toEqual({ kind: "bun", origin: "npm" })
     expect(updateCommand(installSource(root))).toEqual(["bun", "add", "-g", "zynk@latest"])
     manifest(GITHUB_SPEC)
-    expect(installSource(root)).toEqual({ kind: "bun", origin: "github" })
+    expect(installSource(root)).toEqual({ kind: "bun", origin: "github", spec: GITHUB_SPEC })
     expect(updateCommand(installSource(root))).toEqual(["bun", "add", "-g", "--force", GITHUB_SPEC])
+    // An SSH install updates over SSH, the way it was installed.
+    manifest("git+ssh://git@github.com/afonsoburginski/zynk.git")
+    expect(updateCommand(installSource(root))?.at(-1)).toBe(
+      "git+ssh://git@github.com/afonsoburginski/zynk.git",
+    )
 
     expect(updateCommand(installSource("/usr/lib/node_modules/zynk"))).toEqual([
       "npm",
