@@ -26,9 +26,10 @@
   ],
   "type": "module",
   "bin": {
-    "zynk": "./src/app/main.tsx"
+    "zynk": "bin/zynk.js"
   },
   "files": [
+    "bin",
     "src",
     "integrations",
     "!**/__pycache__",
