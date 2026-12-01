@@ -3,41 +3,32 @@ import { glyphs } from "../../design-system/tokens"
 import type { ToolItem } from "../../features/conversation/store"
 import { describeTool, summarizeTools } from "../../features/conversation/tool-labels"
 import { useTheme } from "../theme-context"
+import { DiffView, useDiffRows } from "./DiffView"
 
 const MAX_RESULT_LINES = 14
 const COLLAPSE_AFTER = 4
 const VISIBLE_WHEN_COLLAPSED = 3
 
-function DiffBlock({ diff }: { diff: string }) {
-  const { theme } = useTheme()
-  const lines = diff.split("\n").slice(0, 60)
-  return (
-    <box flexDirection="column">
-      {lines.map((line, i) => {
-        const add = line.startsWith("+") && !line.startsWith("+++")
-        const del = line.startsWith("-") && !line.startsWith("---")
-        const hunk = line.startsWith("@@")
-        return (
-          <text
-            key={i}
-            fg={add ? theme.diffAdd : del ? theme.diffDel : hunk ? theme.info : theme.muted}
-            bg={add ? theme.diffAddBg : del ? theme.diffDelBg : undefined}
-          >
-            {line || " "}
-          </text>
-        )
-      })}
-    </box>
-  )
+/** Rows of an inline diff shown in the transcript before it is cut. */
+const INLINE_DIFF_ROWS = 60
+
+function DiffBlock({ diff, width }: { diff: string; width: number }) {
+  const { rows, digits } = useDiffRows(diff)
+  return <DiffView rows={rows.slice(0, INLINE_DIFF_ROWS)} digits={digits} width={width} />
 }
 
-function ToolDetail({ tool }: { tool: ToolItem }) {
+/** Columns ToolDetail spends before its content: margin, rule and padding. */
+const DETAIL_INDENT = 9
+
+function ToolDetail({ tool, width }: { tool: ToolItem; width: number }) {
   const { theme } = useTheme()
   const result = tool.resultText?.split("\n") ?? []
   return (
     <box flexDirection="column" paddingLeft={4} border={["left"]} borderColor={theme.border} marginLeft={4}>
       {tool.summary ? <text fg={theme.muted}>{tool.summary}</text> : null}
-      {tool.inlineDiff ? <DiffBlock diff={tool.inlineDiff} /> : null}
+      {tool.inlineDiff ? (
+        <DiffBlock diff={tool.inlineDiff} width={Math.max(20, width - DETAIL_INDENT)} />
+      ) : null}
       {!tool.inlineDiff && result.length > 0 ? (
         <box flexDirection="column">
           {result.slice(0, MAX_RESULT_LINES).map((line, i) => (
@@ -107,7 +98,7 @@ function ToolRow({
         <text fg={theme.subtle}>{duration}</text>
       </box>
       {expanded ? (
-        <ToolDetail tool={tool} />
+        <ToolDetail tool={tool} width={width} />
       ) : tool.summary && tool.state === "done" ? (
         <box flexDirection="row" paddingLeft={4}>
           <text fg={theme.border}>{last ? "   " : "│  "}</text>

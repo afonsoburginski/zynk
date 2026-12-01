@@ -9,7 +9,8 @@ import { clampSidebarWidth } from "../../src/features/sidebar/layout"
 import { parseNumstat, sessionTouchedPaths } from "../../src/features/sidebar/changes"
 import type { QaRun } from "../../src/features/qa/runner"
 import type { RuntimeEvent, RuntimeEventBody } from "../../src/runtime/contracts/events"
-import { fitPath, lineCounts } from "../../src/tui/components/sidebar/ChangesSection"
+import { fitPath } from "../../src/features/git/path-display"
+import { lineCounts } from "../../src/tui/components/sidebar/ChangesSection"
 
 let seq = 0
 const T0 = 1_000_000

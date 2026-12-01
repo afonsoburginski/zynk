@@ -6,6 +6,8 @@ import * as git from "../../features/git/git"
 import * as gh from "../../features/git/github"
 import { STATUS_GLYPH, type NodeStatus } from "../../features/graph/layout"
 import { wrap } from "../../features/workflow/inspect"
+import { fitPath } from "../../features/git/path-display"
+import { DiffView, useDiffRows } from "../components/DiffView"
 import { Graph } from "../components/Graph"
 import { useTheme } from "../theme-context"
 
@@ -299,6 +301,55 @@ function Scrolled({
   )
 }
 
+/** A changed file in the list: its name, then its folder dimmed, so similar paths stay apart. */
+function ListPath({ path, width, selected }: { path: string; width: number; selected: boolean }) {
+  const { theme } = useTheme()
+  const { name, dir } = fitPath(path, Math.max(1, width))
+  return (
+    <text wrapMode="none">
+      <span fg={selected ? theme.fg : theme.muted}>{name}</span>
+      <span fg={theme.subtle}>{dir ? ` ${dir}` : ""}</span>
+    </text>
+  )
+}
+
+/** The diff pane's title: file name, folder, which side is shown, and the line counts. */
+function DiffHeader({
+  path,
+  mode,
+  switchable,
+  added,
+  removed,
+  width,
+}: {
+  path: string
+  mode: string
+  switchable: boolean
+  added: number
+  removed: number
+  width: number
+}) {
+  const { theme } = useTheme()
+  const counts = `+${added} −${removed}`
+  const tail = `  ${mode}${switchable ? " · v switch" : ""}  `
+  const { name, dir } = fitPath(path, Math.max(1, width - tail.length - counts.length))
+  return (
+    <box flexDirection="row" height={1} flexShrink={0} marginBottom={1}>
+      <text flexGrow={1} wrapMode="none">
+        <span fg={theme.fg}>
+          <strong>{name}</strong>
+        </span>
+        <span fg={theme.subtle}>{dir ? ` ${dir}` : ""}</span>
+        <span fg={theme.subtle}>{tail}</span>
+      </text>
+      <text wrapMode="none">
+        <span fg={theme.diffAdd}>{`+${added}`}</span>
+        <span fg={theme.diffDel}>{` −${removed}`}</span>
+      </text>
+    </box>
+  )
+}
+
 const statusColor = (theme: Shared["theme"], s: NodeStatus) =>
   s === "done"
     ? theme.success
@@ -415,19 +466,8 @@ function ChangesTab({
           : letter(f) === "A"
             ? theme.success
             : theme.warning
-  const diffLines = (diff.data ?? []).map((l) => ({
-    text: truncate(l, rightW - 1),
-    fg:
-      l.startsWith("+++") || l.startsWith("---")
-        ? theme.subtle
-        : l.startsWith("+")
-          ? theme.diffAdd
-          : l.startsWith("-")
-            ? theme.diffDel
-            : l.startsWith("@@")
-              ? theme.info
-              : theme.muted,
-  }))
+  const diffView = useDiffRows(diff.data ?? undefined)
+  const diffHeight = bodyH - 4
   const listH = Math.max(3, bodyH - 9)
 
   return (
@@ -459,7 +499,7 @@ function ChangesTab({
                   <text width={2} fg={tone(f)}>
                     {letter(f)}
                   </text>
-                  <text fg={isSel ? theme.fg : theme.muted}>{truncate(f.path, leftW - 7)}</text>
+                  <ListPath path={f.path} width={leftW - 7} selected={isSel} />
                 </>
               )}
             />
@@ -482,20 +522,29 @@ function ChangesTab({
           borderColor={theme.border}
           paddingLeft={1}
         >
-          <text>
-            <span fg={theme.fg}>{file ? truncate(file.path, rightW - 24) : ""}</span>
-            <span fg={theme.subtle}>
-              {file ? (file.untracked ? "  new file" : showStaged ? "  staged" : "  unstaged") : ""}
-              {hasStaged && hasUnstaged ? "  · v switch" : ""}
-            </span>
-          </text>
+          {file ? (
+            <DiffHeader
+              path={file.path}
+              mode={file.untracked ? "new file" : showStaged ? "staged" : "unstaged"}
+              switchable={hasStaged && hasUnstaged}
+              added={diffView.added}
+              removed={diffView.removed}
+              width={rightW - 1}
+            />
+          ) : (
+            <text> </text>
+          )}
           {diff.error ? (
             <text fg={theme.error}>{diff.error}</text>
+          ) : file && diff.data && diffView.rows.length === 0 ? (
+            <text fg={theme.subtle}>No textual changes (mode or binary change).</text>
           ) : (
-            <Scrolled
-              lines={diffLines}
-              height={bodyH - 4}
-              offset={Math.min(scroll, Math.max(0, diffLines.length - (bodyH - 4)))}
+            <DiffView
+              rows={diffView.rows}
+              digits={diffView.digits}
+              width={rightW - 1}
+              height={diffHeight}
+              offset={Math.min(scroll, Math.max(0, diffView.rows.length - diffHeight))}
             />
           )}
         </box>

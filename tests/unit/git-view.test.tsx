@@ -82,3 +82,31 @@ describe("GitView while a commit message is typed", () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("diff rows", () => {
+  test("drop git's file header, count line numbers and keep indentation", async () => {
+    const { parseDiffRows, countDiffRows, gutterDigits } = await import("../../src/features/git/diff-rows")
+    const rows = parseDiffRows([
+      "diff --git a/x.ts b/x.ts",
+      "index 0da2..f5a6 100644",
+      "--- a/x.ts",
+      "+++ b/x.ts",
+      "@@ -9,3 +9,4 @@ export class Drawer {",
+      "   readonly a = 1",
+      "-  readonly b = 2",
+      "+  readonly b = 3",
+      "+\treadonly c = 4",
+      "\\ No newline at end of file",
+      "",
+    ])
+    expect(rows[0]).toEqual({ kind: "hunk", oldStart: 9, newStart: 9, context: "export class Drawer {" })
+    expect(rows[1]).toEqual({ kind: "context", oldNo: 9, newNo: 9, text: "  readonly a = 1" })
+    expect(rows[2]).toEqual({ kind: "del", oldNo: 10, text: "  readonly b = 2" })
+    expect(rows[3]).toEqual({ kind: "add", newNo: 10, text: "  readonly b = 3" })
+    expect(rows[4]).toEqual({ kind: "add", newNo: 11, text: "  readonly c = 4" })
+    expect(rows[5]).toEqual({ kind: "note", text: "\\ No newline at end of file" })
+    expect(rows).toHaveLength(6)
+    expect(countDiffRows(rows)).toEqual({ added: 2, removed: 1 })
+    expect(gutterDigits(rows)).toBe(2)
+  })
+})

@@ -3,6 +3,7 @@ import { useState } from "react"
 import type { Theme } from "../../../design-system/tokens"
 import type { ChangedFile, ChangesSnapshot } from "../../../features/sidebar/changes"
 import type { FileStatus } from "../../../features/sidebar/file-tree"
+import { fitPath } from "../../../features/git/path-display"
 import { clipText, windowStart } from "../../../features/sidebar/layout"
 import { useTheme } from "../../theme-context"
 import { BODY_INDENT, Row, Section } from "./Section"
@@ -36,19 +37,6 @@ export function lineCounts(file: Pick<ChangedFile, "added" | "removed">): { adde
     added: file.added === undefined ? "" : `+${file.added}`,
     removed: file.removed === undefined || file.removed === 0 ? "" : `−${file.removed}`,
   }
-}
-
-/**
- * A repository path as the file name followed by its folder, fitting `max` columns: the name is what
- * you scan for, so it comes first and stays whole; the folder after it is cut at the end.
- */
-export function fitPath(path: string, max: number): { name: string; dir: string } {
-  const slash = path.lastIndexOf("/")
-  const name = path.slice(slash + 1)
-  const dir = slash >= 0 ? path.slice(0, slash) : ""
-  if (name.length >= max) return { name: clipText(name, max), dir: "" }
-  const room = max - name.length - 1
-  return { name, dir: dir && room >= 2 ? clipText(dir, room) : "" }
 }
 
 /** Rows the section wants: the branch line, one per file (at least the empty-state row). */
