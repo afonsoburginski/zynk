@@ -31,7 +31,14 @@ jobs:
           npm pack
           BUN_INSTALL="$RUNNER_TEMP/bun-global" bun add -g "$PWD/zynk-$(node -p "require('./package.json').version").tgz"
           "$RUNNER_TEMP/bun-global/bin/zynk" --version
-      - run: npm publish --provenance --access public
+      - name: Publish to npm (skipped when this version is already there)
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "zynk@$VERSION" version >/dev/null 2>&1; then
+            echo "zynk@$VERSION is already on npm"
+          else
+            npm publish --provenance --access public
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: GitHub release

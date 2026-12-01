@@ -19,6 +19,8 @@ export async function renderApp(
     cwd?: string
     /** Sidebar settings as a user would write them in the config file. */
     sidebar?: Partial<SidebarConfig>
+    /** The version the welcome card shows. */
+    version?: string
     /** Called with every sidebar setting the app asks to persist. */
     onSidebarChange?: (sidebar: SidebarConfig) => void
   } = {},
@@ -34,7 +36,7 @@ export async function renderApp(
         runtime={runtime}
         cwd={opts.cwd ?? "/tmp/project"}
         logger={{ path: "/dev/null", write: () => {} }}
-        version="test"
+        version={opts.version ?? "test"}
         config={config}
         configPath="/dev/null"
         configWarnings={[]}
