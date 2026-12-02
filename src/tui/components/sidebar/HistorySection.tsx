@@ -152,7 +152,11 @@ export function HistorySection({
                     <Row key={rowKey(row)} selected={selected} onClick={click}>
                       <text wrapMode="none">
                         <span fg={theme.subtle}>{row.folded ? "▸ " : "▾ "}</span>
-                        <span fg={theme.muted}>{row.label}</span>
+                        {/* Bold in the body colour: a group, set apart from the muted session titles
+                            and from the uppercase section title above. */}
+                        <span fg={theme.fg}>
+                          <strong>{row.label}</strong>
+                        </span>
                         <span fg={theme.subtle}>{` ${row.count}`}</span>
                       </text>
                     </Row>
