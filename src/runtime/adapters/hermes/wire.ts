@@ -96,6 +96,8 @@ export const USED_SERVER_REQUESTS = ["approval", "clarify", "secret", "sudo"] as
  */
 export const USED_CANONICAL_METHODS = [
   "runtime.describe",
+  "session.list",
+  "session.transcript",
   "session.create",
   "session.resume",
   "session.detach",
@@ -157,6 +159,22 @@ export const SessionListResultWire = z.looseObject({
       started_at: optNum,
       message_count: optNum,
       source: optStr,
+      cwd: optStr,
+      git_branch: optStr,
+      model: optStr,
+      last_active_at: optNum,
+      running: z.boolean().nullish(),
+    }),
+  ),
+})
+
+export const SessionTranscriptResultWire = z.looseObject({
+  rows: z.array(
+    z.looseObject({
+      role: z.string(),
+      text: optStr,
+      timestamp: optNum,
+      row_kind: optStr,
     }),
   ),
 })

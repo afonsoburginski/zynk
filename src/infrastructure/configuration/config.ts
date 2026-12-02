@@ -6,7 +6,7 @@ import { z } from "zod"
 export const CONFIG_VERSION = 1
 
 /** Sections the sidebar can show; `sidebar.sections` lists the visible ones in display order. */
-export const SIDEBAR_SECTIONS = ["activity", "changes", "session", "links"] as const
+export const SIDEBAR_SECTIONS = ["activity", "changes", "session", "history", "links"] as const
 export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number]
 
 /** Names the sections had before the redesign; a saved config that uses them keeps working. */
@@ -21,6 +21,9 @@ const RENAMED_SECTIONS: Record<string, SidebarSection> = {
  * the default then, so it moves to today's default order (activity first).
  */
 const OLD_DEFAULT_ORDER = ["session", "changes", "activity", "links"]
+
+/** Default orders of earlier releases; a config holding one moves to today's default and its new sections. */
+const PREVIOUS_DEFAULT_ORDERS = [OLD_DEFAULT_ORDER, ["activity", "changes", "session", "links"]]
 
 const sectionList = z.array(
   z.preprocess(
@@ -42,7 +45,7 @@ const SidebarSchema = z.object({
     // A repeated section would mount two copies that fight over the same keys.
     .transform((sections) => [...new Set(sections)])
     .transform((sections) =>
-      sections.join() === OLD_DEFAULT_ORDER.join() ? [...SIDEBAR_SECTIONS] : sections,
+      PREVIOUS_DEFAULT_ORDERS.some((order) => order.join() === sections.join()) ? [...SIDEBAR_SECTIONS] : sections,
     ),
   /** Sections folded down to their header row. */
   collapsed: sectionList.default([]).transform((sections) => [...new Set(sections)]),

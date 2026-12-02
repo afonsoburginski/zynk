@@ -32,6 +32,24 @@ export interface SessionSummary {
   startedAt?: number
   messageCount?: number
   source?: string
+  /** Directory the conversation started in; known only to runtimes that record it. */
+  cwd?: string
+  gitBranch?: string
+  model?: string
+  lastActiveAt?: number
+  running?: boolean
+}
+
+export interface SessionListOptions {
+  /** Only conversations of this folder (its repository root, else the folder itself). */
+  workspace?: string
+}
+
+/** One stored message, read without attaching to the session. */
+export interface StoredMessage {
+  role: string
+  text: string
+  timestamp?: number
 }
 
 export interface CommandEntry {
@@ -124,7 +142,11 @@ export interface AgentRuntime {
 
   createSession(options: { cwd: string; cols?: number; model?: string }): Promise<SessionHandle>
   resumeSession(id: string, options?: { cols?: number }): Promise<SessionHandle>
-  listSessions(limit?: number): Promise<SessionSummary[]>
+  listSessions(limit?: number, options?: SessionListOptions): Promise<SessionSummary[]>
+  /** Whether `listSessions` honours `workspace`. */
+  readonly filtersSessionsByWorkspace?: boolean
+  /** The newest `limit` messages of a stored session, oldest first, without resuming it. */
+  readSessionMessages?(sessionId: string, limit: number): Promise<StoredMessage[]>
   closeSession(id: string): Promise<void>
 
   submit(sessionId: string, text: string, options?: { busy?: BusyMode }): Promise<SubmitOutcome>

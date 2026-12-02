@@ -11,7 +11,9 @@ import {
   sidebarContentWidth,
   type SectionRequest,
 } from "../../../features/sidebar/layout"
+import type { HistoryGroup } from "../../../features/sidebar/history"
 import { linksFor, type SidebarLinkId } from "../../../features/sidebar/links"
+import type { SessionSummary } from "../../../runtime/contracts/runtime"
 import { deriveMetrics } from "../../../features/sidebar/metrics"
 import type { QaRun } from "../../../features/qa/runner"
 import {
@@ -23,6 +25,7 @@ import {
 import { useTheme } from "../../theme-context"
 import { ActivitySection, activityRowCount } from "./ActivitySection"
 import { ChangesSection, changesRowCount } from "./ChangesSection"
+import { HistorySection, historyRowCount } from "./HistorySection"
 import { FilesSection } from "./FilesSection"
 import { LinksDock } from "./LinksSection"
 import { ProcessesSection } from "./ProcessesSection"
@@ -36,6 +39,8 @@ const ACTIVITY_MAX_ROWS = 12
 const CHANGES_MIN_ROWS = 4
 const SESSION_MIN_ROWS = 3
 const PROCESSES_PREFERRED_ROWS = 10
+const HISTORY_MIN_ROWS = 3
+const HISTORY_MAX_ROWS = 24
 
 /**
  * Hint rows at the bottom: one when the sidebar is not focused, two when it is (the focused section's
@@ -109,6 +114,13 @@ export interface SidebarProps {
   terminalWidth: number
   /** A new width while the border is dragged (`persist` false) and when the drag ends or a key sets it. */
   onResize: (width: number, persist: boolean) => void
+  /** Stored sessions, this folder's and all; undefined when the runtime cannot list them. */
+  loadHistory?: () => Promise<HistoryGroup[]>
+  /** Ids of the open session (live and stored), left out of the history. */
+  currentSessionIds: ReadonlySet<string>
+  onOpenSession: (session: SessionSummary) => void
+  onResumeSession: (session: SessionSummary) => void
+  onCopySessionId: (session: SessionSummary) => void
 }
 
 /**
@@ -172,6 +184,12 @@ export function Sidebar(props: SidebarProps) {
     working,
   )
 
+  const historyShown = shows("history") && props.loadHistory !== undefined
+  const history = usePolledLoad(
+    () => (historyShown && props.loadHistory ? props.loadHistory() : Promise.resolve(undefined)),
+    `${state.sessionId ?? ""}\0${historyShown}`,
+  )
+
   const processesShown = shows("activity") && activityMode === "system"
   const processes = useProcessTree(props.processId, processesShown)
 
@@ -205,6 +223,8 @@ export function Sidebar(props: SidebarProps) {
         return { id, min: CHANGES_MIN_ROWS, want: Infinity }
       case "session":
         return { id, min: SESSION_MIN_ROWS, want: sessionRowCount(metrics) }
+      case "history":
+        return { id, min: HISTORY_MIN_ROWS, want: Math.min(HISTORY_MAX_ROWS, historyRowCount(history.data)) }
     }
   })
   const hintRows = focused ? FOCUSED_HINT_ROWS : HINT_ROWS
@@ -307,6 +327,18 @@ export function Sidebar(props: SidebarProps) {
         now={now}
       />
     ),
+    history: (
+      <HistorySection
+        {...common("history")}
+        groups={props.loadHistory ? history.data : []}
+        error={props.loadHistory ? history.error : "this runtime does not list sessions"}
+        currentIds={props.currentSessionIds}
+        now={now}
+        onOpen={props.onOpenSession}
+        onResume={props.onResumeSession}
+        onCopyId={props.onCopySessionId}
+      />
+    ),
   }
 
   const sectionHints: Record<StackedSection, [string, string][]> = {
@@ -332,7 +364,12 @@ export function Sidebar(props: SidebarProps) {
             ["a", "@path"],
             ["t", "tree"],
           ],
-    session: [["1-3", "jump to section"]],
+    session: [[`1-${visible.length}`, "jump to section"]],
+    history: [
+      ["enter", "details"],
+      ["r", "resume"],
+      ["y", "copy id"],
+    ],
   }
   const hintLines: [string, string][][] = focused
     ? [

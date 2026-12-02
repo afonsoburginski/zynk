@@ -45,6 +45,8 @@ import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
 import { PlanPanel } from "./components/PlanPanel"
 import { Sidebar } from "./components/sidebar/Sidebar"
+import { SessionDetailOverlay, DETAIL_MESSAGES } from "./overlays/SessionDetailOverlay"
+import { workspaceKey } from "../features/sidebar/history"
 import { InlineMark } from "../design-system/brand"
 import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
@@ -77,6 +79,7 @@ type Overlay =
   | "workflow"
   | "qa"
   | "git"
+  | "session-detail"
   | null
 
 interface PendingRequest {
@@ -141,6 +144,8 @@ export function App(props: AppProps) {
   const [sidebar, setSidebar] = useState<SidebarConfig>(props.config.sidebar)
   const [sidebarFocused, setSidebarFocused] = useState(false)
   const [insertion, setInsertion] = useState<{ text: string; nonce: number } | undefined>()
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set())
+  const [detail, setDetail] = useState<SessionSummary | null>(null)
   const [sessionStartedAt, setSessionStartedAt] = useState<number | undefined>(undefined)
   const history = useMemo(() => loadHistory(), [])
   const scrollRef = useRef<ScrollBoxRenderable>(null)
@@ -174,6 +179,7 @@ export function App(props: AppProps) {
         ? await runtime.resumeSession(id, { cols: width })
         : await runtime.createSession({ cwd: props.cwd, cols: width })
       sessionRef.current = handle.id
+      setOpenIds(new Set([handle.id, ...(handle.storedId ? [handle.storedId] : [])]))
       if (props.config.approvals === "yolo" && !handle.info.yolo) {
         if (await runtime.enableAutoApprove?.(handle.id)) handle.info = { ...handle.info, yolo: true }
         else props.logger.write("[approvals] auto-approve is configured but could not be turned on")
@@ -267,6 +273,39 @@ export function App(props: AppProps) {
   const insertPath = (path: string) => {
     setInsertion({ text: mentionFor(path), nonce: Date.now() })
     setSidebarFocused(false)
+  }
+
+  const loadSessionHistory = useMemo(() => {
+    const folder = workspaceKey(props.cwd)
+    return async () => {
+      const [here, all] = await Promise.all([
+        runtime.filtersSessionsByWorkspace ? runtime.listSessions(30, { workspace: folder }) : Promise.resolve(undefined),
+        runtime.listSessions(50),
+      ])
+      return [
+        ...(here ? [{ id: "folder" as const, label: "This folder", sessions: here }] : []),
+        { id: "all" as const, label: "All folders", sessions: all },
+      ]
+    }
+  }, [runtime, props.cwd])
+
+  const readMessages = useMemo(
+    () =>
+      runtime.readSessionMessages
+        ? (id: string) => runtime.readSessionMessages!(id, DETAIL_MESSAGES)
+        : undefined,
+    [runtime],
+  )
+
+  const resumeStored = (session: SessionSummary) => {
+    setOverlay(null)
+    setSidebarFocused(false)
+    void loadSession(session.id).catch((e) => notice("error", `Resume failed: ${String(e)}`))
+  }
+
+  const copySessionId = (session: SessionSummary) => {
+    const copied = renderer.copyToClipboardOSC52(session.id)
+    notice(copied ? "success" : "warn", copied ? `Copied ${session.id}` : `Session id: ${session.id}`)
   }
 
   const openFromSidebar = (id: AppCommandId) => {
@@ -836,6 +875,14 @@ export function App(props: AppProps) {
             if (persist) props.onSidebarChange(updated)
           }}
           onOpen={openFromSidebar}
+          loadHistory={loadSessionHistory}
+          currentSessionIds={openIds}
+          onOpenSession={(session) => {
+            setDetail(session)
+            setOverlay("session-detail")
+          }}
+          onResumeSession={resumeStored}
+          onCopySessionId={copySessionId}
         />
       ) : null}
 
@@ -870,6 +917,22 @@ export function App(props: AppProps) {
             setOverlay(null)
             void loadSession(item.value).catch((e) => notice("error", `Resume failed: ${String(e)}`))
           }}
+        />
+      ) : null}
+      {overlay === "session-detail" && detail ? (
+        <SessionDetailOverlay
+          session={detail}
+          width={width}
+          height={height}
+          readMessages={readMessages}
+          onResume={() => resumeStored(detail)}
+          onCopyId={() => copySessionId(detail)}
+          onInsertId={() => {
+            setOverlay(null)
+            setInsertion({ text: `${detail.id} `, nonce: Date.now() })
+            setSidebarFocused(false)
+          }}
+          onClose={() => setOverlay(null)}
         />
       ) : null}
       {overlay === "theme" ? (
