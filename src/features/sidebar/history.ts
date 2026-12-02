@@ -37,7 +37,8 @@ export function historyRows(
 ): HistoryRow[] {
   const rows: HistoryRow[] = []
   for (const group of groups) {
-    const sessions = group.sessions.filter((s) => !currentIds.has(s.id))
+    // An empty session (opened, never used) has nothing to read or resume.
+    const sessions = group.sessions.filter((s) => !currentIds.has(s.id) && s.messageCount !== 0)
     const isFolded = folded.has(group.id)
     rows.push({ kind: "group", group: group.id, label: group.label, count: sessions.length, folded: isFolded })
     if (!isFolded) for (const session of sessions) rows.push({ kind: "session", group: group.id, session })

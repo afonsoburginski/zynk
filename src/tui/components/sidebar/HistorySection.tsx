@@ -100,7 +100,7 @@ export function HistorySection({
     }
   })
 
-  const others = (id: HistoryGroupId) => groups?.find((g) => g.id === id)?.sessions.filter((s) => !currentIds.has(s.id))
+  const others = (id: HistoryGroupId) => groups?.find((g) => g.id === id)?.sessions.filter((s) => !currentIds.has(s.id) && s.messageCount !== 0)
   const here = others("folder")
   const meta = here ? `${here.length} here` : undefined
   const capacity = Math.max(1, rows - 1)

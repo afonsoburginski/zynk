@@ -25,6 +25,15 @@ describe("sidebar history", () => {
     ])
   })
 
+  test("empty sessions are left out and not counted", () => {
+    const rows = historyRows(
+      [{ id: "all", label: "All", sessions: [{ ...s("a"), messageCount: 0 }, { ...s("b"), messageCount: 3 }, s("c")] }],
+      new Set(),
+      new Set(),
+    )
+    expect(rows.map((r) => (r.kind === "group" ? r.count : r.session.id))).toEqual([2, "b", "c"])
+  })
+
   test("a folded group keeps only its header and count", () => {
     const rows = historyRows([{ id: "all", label: "All", sessions: [s("a")] }], new Set(["all"]), new Set())
     expect(rows).toEqual([{ kind: "group", group: "all", label: "All", count: 1, folded: true }])

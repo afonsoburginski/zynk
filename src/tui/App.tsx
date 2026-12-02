@@ -220,7 +220,9 @@ export function App(props: AppProps) {
           .catch(() => {})
         runtime
           .listSessions(6)
-          .then((all) => setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id)))
+          .then((all) =>
+            setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id && x.messageCount !== 0)),
+          )
           .catch(() => setRecent([]))
         for (const w of props.configWarnings) notice("warn", w)
       } catch (error) {
@@ -337,7 +339,7 @@ export function App(props: AppProps) {
     setOverlay("sessions")
     runtime
       .listSessions(100)
-      .then(setSessions)
+      .then((all) => setSessions(all.filter((s) => s.messageCount !== 0)))
       .catch((e) => {
         setSessions([])
         notice("error", `Could not list sessions: ${String(e)}`)
