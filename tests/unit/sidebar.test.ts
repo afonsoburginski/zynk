@@ -98,14 +98,9 @@ describe("sidebar config", () => {
     expect(ConfigSchema.parse({}).sidebar).toEqual({
       enabled: false,
       width: 42,
-      sections: ["activity", "changes", "session", "history", "links"],
+      sections: ["activity", "changes", "session", "links"],
       collapsed: [],
     })
-  })
-
-  test("a config saved with the previous default order gains the history section", () => {
-    const parsed = ConfigSchema.parse({ sidebar: { sections: ["activity", "changes", "session", "links"] } })
-    expect(parsed.sidebar.sections).toEqual(["activity", "changes", "session", "history", "links"])
   })
 
   test("reads the section names saved before the redesign", () => {
@@ -113,8 +108,14 @@ describe("sidebar config", () => {
       sidebar: { sections: ["metrics", "files", "processes", "links"], collapsed: ["files"] },
     })
     // The old default order becomes today's default order.
-    expect(parsed.sidebar.sections).toEqual(["activity", "changes", "session", "history", "links"])
+    expect(parsed.sidebar.sections).toEqual(["activity", "changes", "session", "links"])
     expect(parsed.sidebar.collapsed).toEqual(["changes"])
+  })
+
+  test("a saved config naming the history section, now its own panel, still loads", () => {
+    const parsed = ConfigSchema.parse({ sidebar: { sections: ["activity", "history", "links"], collapsed: ["history"] } })
+    expect(parsed.sidebar.sections).toEqual(["activity", "links"])
+    expect(parsed.sidebar.collapsed).toEqual([])
   })
 
   test("remembers folded sections once each", () => {

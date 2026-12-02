@@ -45,6 +45,7 @@ import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
 import { PlanPanel } from "./components/PlanPanel"
 import { Sidebar } from "./components/sidebar/Sidebar"
+import { HistoryPanel, HISTORY_PANEL_WIDTH } from "./components/HistoryPanel"
 import { SessionDetailOverlay, DETAIL_MESSAGES } from "./overlays/SessionDetailOverlay"
 import { workspaceKey } from "../features/sidebar/history"
 import { InlineMark } from "../design-system/brand"
@@ -143,6 +144,8 @@ export function App(props: AppProps) {
   const [fatal, setFatal] = useState<string | null>(null)
   const [sidebar, setSidebar] = useState<SidebarConfig>(props.config.sidebar)
   const [sidebarFocused, setSidebarFocused] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyFocused, setHistoryFocused] = useState(false)
   const [insertion, setInsertion] = useState<{ text: string; nonce: number } | undefined>()
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set())
   const [detail, setDetail] = useState<SessionSummary | null>(null)
@@ -244,7 +247,28 @@ export function App(props: AppProps) {
   const sidebarVisible = sidebar.enabled && sidebarFits(width, sidebar.width)
   // An open overlay owns the keyboard; the sidebar gets it back when the overlay closes.
   const sidebarHasFocus = sidebarFocused && sidebarVisible && overlay === null
-  const mainWidth = sidebarVisible ? width - sidebar.width : width
+  const historyVisible =
+    historyOpen && width - HISTORY_PANEL_WIDTH - (sidebarVisible ? sidebar.width : 0) >= MIN_TRANSCRIPT_COLUMNS
+  const historyHasFocus = historyFocused && historyVisible && overlay === null
+  const mainWidth = width - (sidebarVisible ? sidebar.width : 0) - (historyVisible ? HISTORY_PANEL_WIDTH : 0)
+  /** The keyboard goes back to the composer. */
+  const blurPanels = () => {
+    setSidebarFocused(false)
+    setHistoryFocused(false)
+  }
+  const toggleHistory = () => {
+    if (historyOpen) {
+      setHistoryOpen(false)
+      setHistoryFocused(false)
+      return
+    }
+    if (width - HISTORY_PANEL_WIDTH - (sidebarVisible ? sidebar.width : 0) < MIN_TRANSCRIPT_COLUMNS)
+      return notice("info", "The history panel needs a wider terminal; hide the sidebar (ctrl+b) or widen it.")
+    setHistoryOpen(true)
+    setToolCursor(undefined)
+    setSidebarFocused(false)
+    setHistoryFocused(true)
+  }
 
   // Resizing below the minimum hides the sidebar; it must not come back already holding the keyboard.
   useEffect(() => {
@@ -270,12 +294,13 @@ export function App(props: AppProps) {
     else if (!sidebarVisible) narrowNotice()
     if (!sidebarFits(width, sidebar.width)) return
     setToolCursor(undefined)
+    setHistoryFocused(false)
     setSidebarFocused(true)
   }
 
   const insertPath = (path: string) => {
     setInsertion({ text: mentionFor(path), nonce: Date.now() })
-    setSidebarFocused(false)
+    blurPanels()
   }
 
   const loadSessionHistory = useMemo(() => {
@@ -302,7 +327,7 @@ export function App(props: AppProps) {
 
   const resumeStored = (session: SessionSummary) => {
     setOverlay(null)
-    setSidebarFocused(false)
+    blurPanels()
     void loadSession(session.id).catch((e) => notice("error", `Resume failed: ${String(e)}`))
   }
 
@@ -313,7 +338,7 @@ export function App(props: AppProps) {
 
   const openFromSidebar = (id: AppCommandId) => {
     const command = APP_COMMANDS.find((c) => c.id === id)
-    setSidebarFocused(false)
+    blurPanels()
     if (command) void runAppCommand(command, "")
   }
 
@@ -584,7 +609,7 @@ export function App(props: AppProps) {
   const [gitFocus, setGitFocus] = useState<string | undefined>(undefined)
   const openDiff = (file: ChangedFile) => {
     setGitFocus(file.path)
-    setSidebarFocused(false)
+    blurPanels()
     setOverlay("git")
   }
 
@@ -643,9 +668,9 @@ export function App(props: AppProps) {
     }
     if (overlay || requests.length > 0) return
     if (key.name === "escape") {
-      if (sidebarHasFocus) {
+      if (sidebarHasFocus || historyHasFocus) {
         key.preventDefault()
-        return setSidebarFocused(false)
+        return blurPanels()
       }
       if (toolCursor) return setToolCursor(undefined)
       if (state.phase !== "idle") {
@@ -676,7 +701,7 @@ export function App(props: AppProps) {
     }
     if (key.ctrl && key.name === "r") {
       key.preventDefault()
-      return openSessions()
+      return toggleHistory()
     }
     if (key.name === "f1") return setOverlay("help")
     if (key.ctrl && key.name === "o") {
@@ -686,7 +711,7 @@ export function App(props: AppProps) {
     }
     if (key.ctrl && key.name === "t") {
       key.preventDefault()
-      setSidebarFocused(false)
+      blurPanels()
       return setToolCursor(toolCursor ? undefined : tools[tools.length - 1]?.id)
     }
     if (toolCursor) {
@@ -751,12 +776,31 @@ export function App(props: AppProps) {
 
   const activeRequest = requests[0]?.request
   const composerFocused =
-    !overlay && !activeRequest && !toolCursor && !sidebarHasFocus && connection !== "offline"
+    !overlay && !activeRequest && !toolCursor && !sidebarHasFocus && !historyHasFocus && connection !== "offline"
 
   const empty = null
 
   return (
     <box flexDirection="row" width={width} height={height} backgroundColor={theme.bg}>
+      {historyVisible ? (
+        <HistoryPanel
+          loadHistory={connection === "ready" ? loadSessionHistory : undefined}
+          currentIds={openIds}
+          height={height}
+          focused={historyHasFocus}
+          onFocusRequest={() => {
+            setToolCursor(undefined)
+            setSidebarFocused(false)
+            setHistoryFocused(true)
+          }}
+          onOpen={(session) => {
+            setDetail(session)
+            setOverlay("session-detail")
+          }}
+          onResume={resumeStored}
+          onCopyId={copySessionId}
+        />
+      ) : null}
       <box flexDirection="column" width={mainWidth} height={height} flexShrink={0}>
         <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
           <text flexGrow={1}>
@@ -878,14 +922,6 @@ export function App(props: AppProps) {
             if (persist) props.onSidebarChange(updated)
           }}
           onOpen={openFromSidebar}
-          loadHistory={connection === "ready" ? loadSessionHistory : undefined}
-          currentSessionIds={openIds}
-          onOpenSession={(session) => {
-            setDetail(session)
-            setOverlay("session-detail")
-          }}
-          onResumeSession={resumeStored}
-          onCopySessionId={copySessionId}
         />
       ) : null}
 
@@ -933,7 +969,7 @@ export function App(props: AppProps) {
           onInsertId={() => {
             setOverlay(null)
             setInsertion({ text: `${detail.id} `, nonce: Date.now() })
-            setSidebarFocused(false)
+            blurPanels()
           }}
           onClose={() => setOverlay(null)}
         />

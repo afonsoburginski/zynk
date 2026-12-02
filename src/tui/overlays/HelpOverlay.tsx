@@ -13,7 +13,7 @@ export const SHORTCUTS: [string, string][] = [
   ["ctrl+w", "Workflow: plan, timeline, subagents"],
   ["ctrl+b", "Show or hide the sidebar"],
   ["ctrl+l", "Focus the sidebar (tab sections, esc back to the input)"],
-  ["ctrl+r", "Resume a session"],
+  ["ctrl+r", "Show or hide the session history (left panel)"],
   ["ctrl+o", "Expand or collapse all tool output"],
   ["ctrl+t", "Select tool rows (↑↓ move, enter toggles)"],
   ["pgup / pgdn", "Scroll transcript"],

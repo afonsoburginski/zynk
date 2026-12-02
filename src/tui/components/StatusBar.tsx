@@ -167,7 +167,7 @@ export function StatusBar({
         ["@", "files"],
         ["ctrl+w", "workflow"],
         ["ctrl+g", "git"],
-        ["ctrl+r", "sessions"],
+        ["ctrl+r", "history"],
         ["ctrl+k", "palette"],
         ["f1", "help"],
         ["ctrl+b", "sidebar"],

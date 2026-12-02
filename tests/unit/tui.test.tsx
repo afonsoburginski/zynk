@@ -134,12 +134,17 @@ describe("TUI", () => {
     expect(runtime.interrupted).toBe(1)
   })
 
-  test("session picker lists and resumes stored sessions", async () => {
-    const { t, until } = await setup()
+  test("ctrl+r opens the history panel, which resumes a stored session, and hides it again", async () => {
+    const { t, until } = await setup(new FakeRuntime(), { width: 120, height: 24 })
     t.mockInput.pressKey("r", { ctrl: true })
-    await until((f) => f.includes("Earlier session"))
-    t.mockInput.pressEnter()
-    await until((f) => f.includes("earlier question") && !f.includes("Resume session"))
+    await until((f) => f.includes("HISTORY") && f.includes("Earlier session"))
+    // The first row is the group header; the session sits under it.
+    t.mockInput.pressArrow("down")
+    await until((f) => f.includes("▎  Earlier session"))
+    t.mockInput.pressKey("r")
+    await until((f) => f.includes("earlier question"))
+    t.mockInput.pressKey("r", { ctrl: true })
+    await until((f) => !f.includes("HISTORY"))
   })
 
   test("layout holds at a narrow 60x18 terminal", async () => {
