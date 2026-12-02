@@ -112,6 +112,12 @@ describe("sidebar config", () => {
     expect(parsed.sidebar.collapsed).toEqual(["changes"])
   })
 
+  test("a saved config naming the history section, now its own panel, still loads", () => {
+    const parsed = ConfigSchema.parse({ sidebar: { sections: ["activity", "history", "links"], collapsed: ["history"] } })
+    expect(parsed.sidebar.sections).toEqual(["activity", "links"])
+    expect(parsed.sidebar.collapsed).toEqual([])
+  })
+
   test("remembers folded sections once each", () => {
     const parsed = ConfigSchema.parse({ sidebar: { collapsed: ["changes", "changes", "activity"] } })
     expect(parsed.sidebar.collapsed).toEqual(["changes", "activity"])

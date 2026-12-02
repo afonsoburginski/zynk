@@ -115,3 +115,46 @@ describe("HermesRuntime commands over the gateway", () => {
     expect(calls[0]).toEqual({ method: "process.list", params: { session_id: "sid" } })
   })
 })
+
+describe("HermesRuntime stored sessions", () => {
+  test("over the gateway the list asks for stored sessions, with the folder filter when given", async () => {
+    const { runtime, calls } = runtimeWith({
+      "session.list": {
+        sessions: [{ id: "s1", title: "fix\u001b[2J", cwd: "/repo", git_branch: "main", last_active_at: 5, running: false }],
+      },
+    })
+    const [row] = await runtime.listSessions(10, { workspace: "/repo" })
+    expect(calls[0]).toEqual({
+      method: "session.list",
+      params: { limit: 10, scope: "stored", picker: true, workspace: "/repo" },
+    })
+    expect(row).toMatchObject({ id: "s1", title: "fix", cwd: "/repo", gitBranch: "main", lastActiveAt: 5 })
+  })
+
+  test("the private gateway cannot filter by folder, so that list is empty and never asked", async () => {
+    const { runtime, calls } = runtimeWith({})
+    runtime.transport = "stdio"
+    expect(runtime.filtersSessionsByWorkspace).toBe(false)
+    expect(await runtime.listSessions(10, { workspace: "/repo" })).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  test("stored messages keep user and assistant text only, sanitized", async () => {
+    const { runtime, calls } = runtimeWith({
+      "session.transcript": {
+        rows: [
+          { role: "user", text: "hi\u001b[31m", timestamp: 1, row_kind: "message" },
+          { role: "tool", text: "ls", row_kind: "message" },
+          { role: "assistant", text: "summary", row_kind: "compaction" },
+          { role: "assistant", text: "   ", row_kind: "message" },
+          { role: "assistant", text: "hello", row_kind: "message" },
+        ],
+      },
+    })
+    expect(await runtime.readSessionMessages("s1", 40)).toEqual([
+      { role: "user", text: "hi", timestamp: 1 },
+      { role: "assistant", text: "hello", timestamp: undefined },
+    ])
+    expect(calls[0]!.params).toEqual({ session_id: "s1", limit: 40, order: "latest" })
+  })
+})

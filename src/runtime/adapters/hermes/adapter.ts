@@ -12,7 +12,9 @@ import type {
   RuntimeCapabilities,
   RuntimeSubagent,
   SessionHandle,
+  SessionListOptions,
   SessionSummary,
+  StoredMessage,
   SpawnTreeEntry,
   SubagentTail,
   SubmitOutcome,
@@ -43,6 +45,7 @@ import {
   SecretRequestWire,
   SessionCreateResultWire,
   SessionListResultWire,
+  SessionTranscriptResultWire,
   SlashExecResultWire,
   SpawnTreeListWire,
   SpawnTreeLoadWire,
@@ -468,8 +471,18 @@ export class HermesRuntime implements AgentRuntime {
     return this.toHandle(SessionCreateResultWire.parse({ ...raw, messages }))
   }
 
-  async listSessions(limit = 50): Promise<SessionSummary[]> {
-    const raw = SessionListResultWire.parse(await this.rpc("session.list", { limit }))
+  get filtersSessionsByWorkspace(): boolean {
+    return this.transport === "ws"
+  }
+
+  async listSessions(limit = 50, options: SessionListOptions = {}): Promise<SessionSummary[]> {
+    // The canonical list defaults to live sessions; stored ones are what a picker resumes.
+    const params =
+      this.transport === "ws"
+        ? { limit, scope: "stored", picker: true, ...(options.workspace ? { workspace: options.workspace } : {}) }
+        : { limit }
+    if (this.transport === "stdio" && options.workspace) return []
+    const raw = SessionListResultWire.parse(await this.rpc("session.list", params))
     return raw.sessions.map((s) => ({
       id: s.id,
       title: sanitizeTerminalText(s.title || "Untitled session"),
@@ -477,7 +490,27 @@ export class HermesRuntime implements AgentRuntime {
       startedAt: s.started_at ?? undefined,
       messageCount: s.message_count ?? undefined,
       source: s.source ?? undefined,
+      cwd: s.cwd ? sanitizeTerminalText(s.cwd) : undefined,
+      gitBranch: s.git_branch ? sanitizeTerminalText(s.git_branch) : undefined,
+      model: s.model ? sanitizeTerminalText(s.model) : undefined,
+      lastActiveAt: s.last_active_at ?? undefined,
+      running: s.running ?? undefined,
     }))
+  }
+
+  async readSessionMessages(sessionId: string, limit: number): Promise<StoredMessage[]> {
+    if (this.transport !== "ws") throw new Error("Reading a stored session needs the Hermes gateway")
+    const raw = SessionTranscriptResultWire.parse(
+      await this.rpc("session.transcript", { session_id: sessionId, limit, order: "latest" }),
+    )
+    return raw.rows
+      .filter((row) => row.row_kind !== "compaction" && (row.role === "user" || row.role === "assistant"))
+      .map((row) => ({
+        role: row.role,
+        text: sanitizeTerminalText(row.text ?? ""),
+        timestamp: row.timestamp ?? undefined,
+      }))
+      .filter((m) => m.text.trim())
   }
 
   async closeSession(id: string, timeoutMs?: number): Promise<void> {

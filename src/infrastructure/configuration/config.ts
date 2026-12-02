@@ -22,6 +22,12 @@ const RENAMED_SECTIONS: Record<string, SidebarSection> = {
  */
 const OLD_DEFAULT_ORDER = ["session", "changes", "activity", "links"]
 
+/** Sections that moved out of the sidebar; a saved config naming them still loads. */
+const MOVED_SECTIONS = new Set(["history"])
+
+const dropMoved = (names: unknown) =>
+  Array.isArray(names) ? names.filter((name) => !MOVED_SECTIONS.has(name)) : names
+
 const sectionList = z.array(
   z.preprocess(
     (name) => (typeof name === "string" ? (RENAMED_SECTIONS[name] ?? name) : name),
@@ -36,16 +42,22 @@ export const SIDEBAR_WIDTH_DEFAULT = 42
 const SidebarSchema = z.object({
   enabled: z.boolean().default(false),
   width: z.number().int().min(SIDEBAR_WIDTH_MIN).max(SIDEBAR_WIDTH_MAX).default(SIDEBAR_WIDTH_DEFAULT),
-  sections: sectionList
-    .min(1)
-    .default([...SIDEBAR_SECTIONS])
-    // A repeated section would mount two copies that fight over the same keys.
-    .transform((sections) => [...new Set(sections)])
-    .transform((sections) =>
-      sections.join() === OLD_DEFAULT_ORDER.join() ? [...SIDEBAR_SECTIONS] : sections,
-    ),
+  sections: z.preprocess(
+    dropMoved,
+    sectionList
+      .min(1)
+      .default([...SIDEBAR_SECTIONS])
+      // A repeated section would mount two copies that fight over the same keys.
+      .transform((sections) => [...new Set(sections)])
+      .transform((sections) =>
+        sections.join() === OLD_DEFAULT_ORDER.join() ? [...SIDEBAR_SECTIONS] : sections,
+      ),
+  ),
   /** Sections folded down to their header row. */
-  collapsed: sectionList.default([]).transform((sections) => [...new Set(sections)]),
+  collapsed: z.preprocess(
+    dropMoved,
+    sectionList.default([]).transform((sections) => [...new Set(sections)]),
+  ),
 })
 
 export type SidebarConfig = z.infer<typeof SidebarSchema>

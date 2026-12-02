@@ -45,6 +45,9 @@ import { Transcript } from "./components/Transcript"
 import { Welcome } from "./components/Welcome"
 import { PlanPanel } from "./components/PlanPanel"
 import { Sidebar } from "./components/sidebar/Sidebar"
+import { HistoryPanel, HISTORY_PANEL_WIDTH } from "./components/HistoryPanel"
+import { SessionDetailOverlay, DETAIL_MESSAGES } from "./overlays/SessionDetailOverlay"
+import { workspaceKey } from "../features/sidebar/history"
 import { InlineMark } from "../design-system/brand"
 import { HelpOverlay } from "./overlays/HelpOverlay"
 import { ListOverlay, type ListItem } from "./overlays/ListOverlay"
@@ -77,6 +80,7 @@ type Overlay =
   | "workflow"
   | "qa"
   | "git"
+  | "session-detail"
   | null
 
 interface PendingRequest {
@@ -140,7 +144,11 @@ export function App(props: AppProps) {
   const [fatal, setFatal] = useState<string | null>(null)
   const [sidebar, setSidebar] = useState<SidebarConfig>(props.config.sidebar)
   const [sidebarFocused, setSidebarFocused] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyFocused, setHistoryFocused] = useState(false)
   const [insertion, setInsertion] = useState<{ text: string; nonce: number } | undefined>()
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set())
+  const [detail, setDetail] = useState<SessionSummary | null>(null)
   const [sessionStartedAt, setSessionStartedAt] = useState<number | undefined>(undefined)
   const history = useMemo(() => loadHistory(), [])
   const scrollRef = useRef<ScrollBoxRenderable>(null)
@@ -174,6 +182,7 @@ export function App(props: AppProps) {
         ? await runtime.resumeSession(id, { cols: width })
         : await runtime.createSession({ cwd: props.cwd, cols: width })
       sessionRef.current = handle.id
+      setOpenIds(new Set([handle.id, ...(handle.storedId ? [handle.storedId] : [])]))
       if (props.config.approvals === "yolo" && !handle.info.yolo) {
         if (await runtime.enableAutoApprove?.(handle.id)) handle.info = { ...handle.info, yolo: true }
         else props.logger.write("[approvals] auto-approve is configured but could not be turned on")
@@ -214,7 +223,9 @@ export function App(props: AppProps) {
           .catch(() => {})
         runtime
           .listSessions(6)
-          .then((all) => setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id)))
+          .then((all) =>
+            setRecent(all.filter((x) => x.id !== handle.storedId && x.id !== handle.id && x.messageCount !== 0)),
+          )
           .catch(() => setRecent([]))
         for (const w of props.configWarnings) notice("warn", w)
       } catch (error) {
@@ -234,8 +245,30 @@ export function App(props: AppProps) {
   }, [state.sessionId])
 
   const sidebarVisible = sidebar.enabled && sidebarFits(width, sidebar.width)
-  const sidebarHasFocus = sidebarFocused && sidebarVisible
-  const mainWidth = sidebarVisible ? width - sidebar.width : width
+  // An open overlay owns the keyboard; the sidebar gets it back when the overlay closes.
+  const sidebarHasFocus = sidebarFocused && sidebarVisible && overlay === null
+  const historyVisible =
+    historyOpen && width - HISTORY_PANEL_WIDTH - (sidebarVisible ? sidebar.width : 0) >= MIN_TRANSCRIPT_COLUMNS
+  const historyHasFocus = historyFocused && historyVisible && overlay === null
+  const mainWidth = width - (sidebarVisible ? sidebar.width : 0) - (historyVisible ? HISTORY_PANEL_WIDTH : 0)
+  /** The keyboard goes back to the composer. */
+  const blurPanels = () => {
+    setSidebarFocused(false)
+    setHistoryFocused(false)
+  }
+  const toggleHistory = () => {
+    if (historyOpen) {
+      setHistoryOpen(false)
+      setHistoryFocused(false)
+      return
+    }
+    if (width - HISTORY_PANEL_WIDTH - (sidebarVisible ? sidebar.width : 0) < MIN_TRANSCRIPT_COLUMNS)
+      return notice("info", "The history panel needs a wider terminal; hide the sidebar (ctrl+b) or widen it.")
+    setHistoryOpen(true)
+    setToolCursor(undefined)
+    setSidebarFocused(false)
+    setHistoryFocused(true)
+  }
 
   // Resizing below the minimum hides the sidebar; it must not come back already holding the keyboard.
   useEffect(() => {
@@ -261,17 +294,51 @@ export function App(props: AppProps) {
     else if (!sidebarVisible) narrowNotice()
     if (!sidebarFits(width, sidebar.width)) return
     setToolCursor(undefined)
+    setHistoryFocused(false)
     setSidebarFocused(true)
   }
 
   const insertPath = (path: string) => {
     setInsertion({ text: mentionFor(path), nonce: Date.now() })
-    setSidebarFocused(false)
+    blurPanels()
+  }
+
+  const loadSessionHistory = useMemo(() => {
+    const folder = workspaceKey(props.cwd)
+    return async () => {
+      const [here, all] = await Promise.all([
+        runtime.filtersSessionsByWorkspace ? runtime.listSessions(30, { workspace: folder }) : Promise.resolve(undefined),
+        runtime.listSessions(50),
+      ])
+      return [
+        ...(here ? [{ id: "folder" as const, label: "This folder", sessions: here }] : []),
+        { id: "all" as const, label: "All folders", sessions: all },
+      ]
+    }
+  }, [runtime, props.cwd])
+
+  const readMessages = useMemo(
+    () =>
+      runtime.readSessionMessages
+        ? (id: string) => runtime.readSessionMessages!(id, DETAIL_MESSAGES)
+        : undefined,
+    [runtime],
+  )
+
+  const resumeStored = (session: SessionSummary) => {
+    setOverlay(null)
+    blurPanels()
+    void loadSession(session.id).catch((e) => notice("error", `Resume failed: ${String(e)}`))
+  }
+
+  const copySessionId = (session: SessionSummary) => {
+    const copied = renderer.copyToClipboardOSC52(session.id)
+    notice(copied ? "success" : "warn", copied ? `Copied ${session.id}` : `Session id: ${session.id}`)
   }
 
   const openFromSidebar = (id: AppCommandId) => {
     const command = APP_COMMANDS.find((c) => c.id === id)
-    setSidebarFocused(false)
+    blurPanels()
     if (command) void runAppCommand(command, "")
   }
 
@@ -297,7 +364,7 @@ export function App(props: AppProps) {
     setOverlay("sessions")
     runtime
       .listSessions(100)
-      .then(setSessions)
+      .then((all) => setSessions(all.filter((s) => s.messageCount !== 0)))
       .catch((e) => {
         setSessions([])
         notice("error", `Could not list sessions: ${String(e)}`)
@@ -542,7 +609,7 @@ export function App(props: AppProps) {
   const [gitFocus, setGitFocus] = useState<string | undefined>(undefined)
   const openDiff = (file: ChangedFile) => {
     setGitFocus(file.path)
-    setSidebarFocused(false)
+    blurPanels()
     setOverlay("git")
   }
 
@@ -601,9 +668,9 @@ export function App(props: AppProps) {
     }
     if (overlay || requests.length > 0) return
     if (key.name === "escape") {
-      if (sidebarHasFocus) {
+      if (sidebarHasFocus || historyHasFocus) {
         key.preventDefault()
-        return setSidebarFocused(false)
+        return blurPanels()
       }
       if (toolCursor) return setToolCursor(undefined)
       if (state.phase !== "idle") {
@@ -634,7 +701,7 @@ export function App(props: AppProps) {
     }
     if (key.ctrl && key.name === "r") {
       key.preventDefault()
-      return openSessions()
+      return toggleHistory()
     }
     if (key.name === "f1") return setOverlay("help")
     if (key.ctrl && key.name === "o") {
@@ -644,7 +711,7 @@ export function App(props: AppProps) {
     }
     if (key.ctrl && key.name === "t") {
       key.preventDefault()
-      setSidebarFocused(false)
+      blurPanels()
       return setToolCursor(toolCursor ? undefined : tools[tools.length - 1]?.id)
     }
     if (toolCursor) {
@@ -709,12 +776,31 @@ export function App(props: AppProps) {
 
   const activeRequest = requests[0]?.request
   const composerFocused =
-    !overlay && !activeRequest && !toolCursor && !sidebarHasFocus && connection !== "offline"
+    !overlay && !activeRequest && !toolCursor && !sidebarHasFocus && !historyHasFocus && connection !== "offline"
 
   const empty = null
 
   return (
     <box flexDirection="row" width={width} height={height} backgroundColor={theme.bg}>
+      {historyVisible ? (
+        <HistoryPanel
+          loadHistory={connection === "ready" ? loadSessionHistory : undefined}
+          currentIds={openIds}
+          height={height}
+          focused={historyHasFocus}
+          onFocusRequest={() => {
+            setToolCursor(undefined)
+            setSidebarFocused(false)
+            setHistoryFocused(true)
+          }}
+          onOpen={(session) => {
+            setDetail(session)
+            setOverlay("session-detail")
+          }}
+          onResume={resumeStored}
+          onCopyId={copySessionId}
+        />
+      ) : null}
       <box flexDirection="column" width={mainWidth} height={height} flexShrink={0}>
         <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1} flexShrink={0}>
           <text flexGrow={1}>
@@ -870,6 +956,22 @@ export function App(props: AppProps) {
             setOverlay(null)
             void loadSession(item.value).catch((e) => notice("error", `Resume failed: ${String(e)}`))
           }}
+        />
+      ) : null}
+      {overlay === "session-detail" && detail ? (
+        <SessionDetailOverlay
+          session={detail}
+          width={width}
+          height={height}
+          readMessages={readMessages}
+          onResume={() => resumeStored(detail)}
+          onCopyId={() => copySessionId(detail)}
+          onInsertId={() => {
+            setOverlay(null)
+            setInsertion({ text: `${detail.id} `, nonce: Date.now() })
+            blurPanels()
+          }}
+          onClose={() => setOverlay(null)}
         />
       ) : null}
       {overlay === "theme" ? (
