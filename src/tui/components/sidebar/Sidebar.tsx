@@ -114,7 +114,7 @@ export interface SidebarProps {
   terminalWidth: number
   /** A new width while the border is dragged (`persist` false) and when the drag ends or a key sets it. */
   onResize: (width: number, persist: boolean) => void
-  /** Stored sessions, this folder's and all; undefined when the runtime cannot list them. */
+  /** Stored sessions, this folder's and all; undefined until the runtime is ready (shown as loading). */
   loadHistory?: () => Promise<HistoryGroup[]>
   /** Ids of the open session (live and stored), left out of the history. */
   currentSessionIds: ReadonlySet<string>
@@ -330,8 +330,8 @@ export function Sidebar(props: SidebarProps) {
     history: (
       <HistorySection
         {...common("history")}
-        groups={props.loadHistory ? history.data : []}
-        error={props.loadHistory ? history.error : "this runtime does not list sessions"}
+        groups={props.loadHistory ? history.data : undefined}
+        error={props.loadHistory ? history.error : null}
         currentIds={props.currentSessionIds}
         now={now}
         onOpen={props.onOpenSession}

@@ -240,7 +240,8 @@ export function App(props: AppProps) {
   }, [state.sessionId])
 
   const sidebarVisible = sidebar.enabled && sidebarFits(width, sidebar.width)
-  const sidebarHasFocus = sidebarFocused && sidebarVisible
+  // An open overlay owns the keyboard; the sidebar gets it back when the overlay closes.
+  const sidebarHasFocus = sidebarFocused && sidebarVisible && overlay === null
   const mainWidth = sidebarVisible ? width - sidebar.width : width
 
   // Resizing below the minimum hides the sidebar; it must not come back already holding the keyboard.
@@ -875,7 +876,7 @@ export function App(props: AppProps) {
             if (persist) props.onSidebarChange(updated)
           }}
           onOpen={openFromSidebar}
-          loadHistory={loadSessionHistory}
+          loadHistory={connection === "ready" ? loadSessionHistory : undefined}
           currentSessionIds={openIds}
           onOpenSession={(session) => {
             setDetail(session)
